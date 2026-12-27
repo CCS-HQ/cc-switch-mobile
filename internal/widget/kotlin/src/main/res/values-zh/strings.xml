@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ccswitch_widget_compact_label">CC Switch · 紧凑用量</string>
+    <string name="ccswitch_widget_compact_desc">实时显示局域网 CC Switch 的 Token、费用与趋势。</string>
+    <string name="ccswitch_widget_wide_label">CC Switch · 用量概览</string>
+    <string name="ccswitch_widget_wide_desc">展示核心用量指标、7 日趋势柱状图与主力模型占比。</string>
+    <string name="ccswitch_widget_desc_a11y">CC Switch 用量小组件</string>
+</resources>

@@ -1,0 +1,30 @@
+{
+  "name": "CC Switch Mobile",
+  "identifier": "com.ccswitch.mobile",
+  "version": "0.1.0",
+  "urlSchemes": ["ccswitch-mobile"],
+  "out": "build",
+  "resourcesExclude": ["icon*.png"],
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "CC Switch Mobile 需要连接局域网中运行 CC Switch 的电脑，以浏览授权中心额度与用量统计。",
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      }
+    }
+  },
+  "android": {
+    "minSdk": 29,
+    "adaptiveIcon": {
+      "foreground": "resources/icon-foreground.png",
+      "background": "#FFFFFF"
+    },
+    "splash": "#F6F5F2",
+    "permissions": [
+      "INTERNET",
+      "ACCESS_NETWORK_STATE",
+      "ACCESS_WIFI_STATE",
+      "CHANGE_WIFI_MULTICAST_STATE"
+    ]
+  }
+}

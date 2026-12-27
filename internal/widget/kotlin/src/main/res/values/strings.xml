@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ccswitch_widget_compact_label">CC Switch · Usage (2×2)</string>
+    <string name="ccswitch_widget_compact_desc">Tokens, cost, and 7-day sparkline from your LAN CC Switch desktop.</string>
+    <string name="ccswitch_widget_wide_label">CC Switch · Usage Overview (4×2)</string>
+    <string name="ccswitch_widget_wide_desc">2×2 usage metrics, 7-day trend chart, and top model share.</string>
+    <string name="ccswitch_widget_desc_a11y">CC Switch usage widget</string>
+</resources>

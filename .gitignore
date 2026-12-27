@@ -1,0 +1,5 @@
+build/
+.mygo/
+*.apk
+*.aab
+*.exe

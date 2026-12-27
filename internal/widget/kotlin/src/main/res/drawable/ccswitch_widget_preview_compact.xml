@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="180dp"
+    android:viewportWidth="180"
+    android:viewportHeight="180">
+    <!-- Card surface + border -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,2 L156,2 Q178,2 178,24 L178,156 Q178,178 156,178 L24,178 Q2,178 2,156 L2,24 Q2,2 24,2 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#E8E5DE" />
+    <!-- Online status dot -->
+    <path
+        android:fillColor="#228B56"
+        android:pathData="M22,22 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- Host label bar -->
+    <path
+        android:fillColor="#64615A"
+        android:pathData="M34,19 h56 a3,3 0 0,1 0,6 h-56 a3,3 0 0,1 0,-6 z" />
+    <!-- AccentSoft range badge -->
+    <path
+        android:fillColor="#FCEEE8"
+        android:pathData="M114,13 h34 a9,9 0 0,1 0,18 h-34 a9,9 0 0,1 0,-18 z" />
+    <path
+        android:fillColor="#A93F1B"
+        android:pathData="M123,20 h16 a2,2 0 0,1 0,4 h-16 a2,2 0 0,1 0,-4 z" />
+    <!-- Hero tabular metric skeleton -->
+    <path
+        android:fillColor="#1C1B19"
+        android:pathData="M18,52 h78 a6,6 0 0,1 0,14 h-78 a6,6 0 0,1 0,-14 z" />
+    <path
+        android:fillColor="#DAD6CC"
+        android:pathData="M18,74 h54 a3,3 0 0,1 0,6 h-54 a3,3 0 0,1 0,-6 z" />
+    <!-- Hair baseline -->
+    <path
+        android:fillColor="#E8E5DE"
+        android:pathData="M18,136 h144 v1.5 h-144 z" />
+    <!-- 7 rounded terracotta trend bars -->
+    <path android:fillColor="#BA4D27" android:pathData="M22,114 h12 a4,4 0 0,1 4,4 v18 h-16 z" />
+    <path android:fillColor="#BA4D27" android:pathData="M43,104 h12 a4,4 0 0,1 4,4 v28 h-16 z" />
+    <path android:fillColor="#ECEAE4" android:pathData="M64,120 h12 a4,4 0 0,1 4,4 v12 h-16 z" />
+    <path android:fillColor="#BA4D27" android:pathData="M85,92 h12 a4,4 0 0,1 4,4 v40 h-16 z" />
+    <path android:fillColor="#BA4D27" android:pathData="M106,100 h12 a4,4 0 0,1 4,4 v32 h-16 z" />
+    <path android:fillColor="#BA4D27" android:pathData="M127,108 h12 a4,4 0 0,1 4,4 v24 h-16 z" />
+    <path android:fillColor="#2A7B88" android:pathData="M148,112 h12 a4,4 0 0,1 4,4 v20 h-16 z" />
+    <!-- Footer -->
+    <path
+        android:fillColor="#64615A"
+        android:pathData="M18,152 h52 a3,3 0 0,1 0,6 h-52 a3,3 0 0,1 0,-6 z" />
+    <path
+        android:fillColor="#2A7B88"
+        android:pathData="M120,152 h42 a3,3 0 0,1 0,6 h-42 a3,3 0 0,1 0,-6 z" />
+</vector>

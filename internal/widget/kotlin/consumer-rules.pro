@@ -1,0 +1,2 @@
+-keep class ccswitch_mobile.internal.widget.UsageCompactWidgetProvider { public <init>(); *; }
+-keep class ccswitch_mobile.internal.widget.UsageWideWidgetProvider { public <init>(); *; }

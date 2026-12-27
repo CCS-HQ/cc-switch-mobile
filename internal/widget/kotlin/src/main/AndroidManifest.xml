@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="ccswitch_mobile.internal.widget.UsageCompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/ccswitch_widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ccswitch.mobile.widget.ACTION_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ccswitch_widget_compact_info" />
+        </receiver>
+
+        <receiver
+            android:name="ccswitch_mobile.internal.widget.UsageWideWidgetProvider"
+            android:exported="true"
+            android:label="@string/ccswitch_widget_wide_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ccswitch.mobile.widget.ACTION_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ccswitch_widget_wide_info" />
+        </receiver>
+    </application>
+</manifest>
