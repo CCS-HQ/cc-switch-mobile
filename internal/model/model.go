@@ -15,15 +15,18 @@ type DiscoveredHost struct {
 
 // PairedHost is a saved desktop host paired with this phone.
 type PairedHost struct {
-	DeviceID   string   `json:"deviceId"`
-	DeviceName string   `json:"deviceName"`
-	Platform   string   `json:"platform"`
-	AppVersion string   `json:"appVersion"`
-	Host       string   `json:"host"` // preferred ip:port
-	KnownHosts []string `json:"knownHosts,omitempty"`
-	Token      string   `json:"token,omitempty"` // stored via secrets when available
-	PairedAt   int64    `json:"pairedAt"`
-	LastSeenAt int64    `json:"lastSeenAt,omitempty"`
+	DeviceID      string   `json:"deviceId"`
+	DeviceName    string   `json:"deviceName"`
+	Platform      string   `json:"platform"`
+	AppVersion    string   `json:"appVersion"`
+	Host          string   `json:"host"` // preferred LAN ip:port (kept LAN-only for Android widgets)
+	KnownHosts    []string `json:"knownHosts,omitempty"`
+	RemoteCands   []string `json:"remoteCands,omitempty"`
+	TailscaleHost string   `json:"tailscaleHost,omitempty"`
+	P2PKey        string   `json:"p2pKey,omitempty"` // stored via secrets when available
+	Token         string   `json:"token,omitempty"`  // stored via secrets when available
+	PairedAt      int64    `json:"pairedAt"`
+	LastSeenAt    int64    `json:"lastSeenAt,omitempty"`
 }
 
 // ConnectionState describes the live connection to the active desktop host.
@@ -32,6 +35,7 @@ type ConnectionState struct {
 	DeviceID   string `json:"deviceId,omitempty"`
 	DeviceName string `json:"deviceName,omitempty"`
 	Host       string `json:"host,omitempty"`
+	Transport  string `json:"transport,omitempty"` // "lan" | "p2p" | "tailscale"
 	LatencyMs  int64  `json:"latencyMs"`
 	LastError  string `json:"lastError,omitempty"`
 	LastSyncAt int64  `json:"lastSyncAt,omitempty"`
@@ -40,10 +44,13 @@ type ConnectionState struct {
 
 // PairingInvite is parsed from a ccswitch-mobile://pair?... URI or manual input.
 type PairingInvite struct {
-	DeviceID   string
-	DeviceName string
-	Hosts      []string
-	PIN        string
+	DeviceID      string
+	DeviceName    string
+	Hosts         []string
+	PIN           string
+	DirectCands   []string
+	P2PInviteKey  []byte
+	TailscaleHost string
 }
 
 // PingResponse mirrors /api/v1/ping.
@@ -66,22 +73,27 @@ type PairRequest struct {
 
 // PairResponse mirrors POST /api/v1/pair response.
 type PairResponse struct {
-	Token      string `json:"token"`
-	DeviceID   string `json:"deviceId"`
-	DeviceName string `json:"deviceName"`
-	Platform   string `json:"platform"`
-	AppVersion string `json:"appVersion"`
+	Token         string   `json:"token"`
+	DeviceID      string   `json:"deviceId"`
+	DeviceName    string   `json:"deviceName"`
+	Platform      string   `json:"platform"`
+	AppVersion    string   `json:"appVersion"`
+	P2PKey        string   `json:"p2pKey,omitempty"`
+	P2PCands      []string `json:"p2pCands,omitempty"`
+	TailscaleHost string   `json:"tailscaleHost,omitempty"`
 }
 
 // InfoResponse mirrors GET /api/v1/info.
 type InfoResponse struct {
-	DeviceID      string `json:"deviceId"`
-	DeviceName    string `json:"deviceName"`
-	Platform      string `json:"platform"`
-	AppVersion    string `json:"appVersion"`
-	ServerTime    int64  `json:"serverTime"`
-	QuotaDisplay  string `json:"quotaDisplay"`
-	ShowQuotaPace bool   `json:"showQuotaPace"`
+	DeviceID      string   `json:"deviceId"`
+	DeviceName    string   `json:"deviceName"`
+	Platform      string   `json:"platform"`
+	AppVersion    string   `json:"appVersion"`
+	ServerTime    int64    `json:"serverTime"`
+	QuotaDisplay  string   `json:"quotaDisplay"`
+	ShowQuotaPace bool     `json:"showQuotaPace"`
+	P2PCands      []string `json:"p2pCands,omitempty"`
+	TailscaleHost string   `json:"tailscaleHost,omitempty"`
 }
 
 // AuthOverview mirrors GET /api/v1/auth/overview.
@@ -238,13 +250,30 @@ type WidgetSettings struct {
 	Metric  string           `json:"metric,omitempty"`  // "tokens" | "cost"
 }
 
+// NetworkSettings stores built-in Tailscale fallback settings.
+// Zero-VPS STUN/DHT UDP P2P runs automatically with no server configuration.
+type NetworkSettings struct {
+	TailscaleEnabled    bool   `json:"tailscaleEnabled,omitempty"`
+	TailscaleControlURL string `json:"tailscaleControlUrl,omitempty"`
+}
+
+// TailnetStatus describes the embedded userspace Tailscale (`tsnet`) node state.
+type TailnetStatus struct {
+	Status     string `json:"status"` // "disabled" | "starting" | "needs_login" | "running" | "error"
+	IP         string `json:"ip,omitempty"`
+	LoginURL   string `json:"loginUrl,omitempty"`
+	HasAuthKey bool   `json:"hasAuthKey,omitempty"`
+	LastError  string `json:"lastError,omitempty"`
+}
+
 // AppSettings stores mobile client preferences.
 type AppSettings struct {
-	Appearance string         `json:"appearance"` // "system" | "light" | "dark"
-	Language   string         `json:"language"`   // "zh" | "en"
-	ClientName string         `json:"clientName"`
-	ClientID   string         `json:"clientId"`
-	Widget     WidgetSettings `json:"widget,omitempty"`
+	Appearance string          `json:"appearance"` // "system" | "light" | "dark"
+	Language   string          `json:"language"`   // "zh" | "en"
+	ClientName string          `json:"clientName"`
+	ClientID   string          `json:"clientId"`
+	Widget     WidgetSettings  `json:"widget,omitempty"`
+	Network    NetworkSettings `json:"network,omitempty"`
 }
 
 // NormalizedWidget returns widget settings populated with valid defaults.

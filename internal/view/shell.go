@@ -153,7 +153,7 @@ func (s *Shell) OpenPairingLink(raw string) {
 			s.ShowToast(i18n.T("配对成功"), false)
 			s.switchTab(TabQuotas)
 		default:
-			s.devicesPage.OpenPINFor(inv.DeviceName, inv.Hosts)
+			s.devicesPage.OpenPINForInvite(inv)
 		}
 	})
 }

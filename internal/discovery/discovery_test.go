@@ -38,6 +38,26 @@ func TestParsePairingURI(t *testing.T) {
 	if _, err := ParsePairingURI("ccswitch-mobile://pair?id=x"); err == nil {
 		t.Fatal("expected error for URI without hosts")
 	}
+
+	// Zero-VPS P2P-only URI (pk= without rdv= or hosts=).
+	pkURI := "ccswitch-mobile://pair?id=dev-dht&name=Home&pin=654321&pk=AAAAAAAAAAAAAAAAAAAAAA"
+	dhtInv, err := ParsePairingURI(pkURI)
+	if err != nil {
+		t.Fatalf("expected pk-only URI to succeed: %v", err)
+	}
+	if len(dhtInv.P2PInviteKey) != 16 || len(dhtInv.DirectCands) != 0 {
+		t.Fatalf("unexpected pk-only invite: %+v", dhtInv)
+	}
+
+	// P2P URI with direct public/IPv6 hint candidates (dc=).
+	dcURI := pkURI + "&dc=203.0.113.5:41820,[240e:1234::1]:51235,bad-entry"
+	dcInv, err := ParsePairingURI(dcURI)
+	if err != nil {
+		t.Fatalf("expected pk+dc URI to succeed: %v", err)
+	}
+	if len(dcInv.DirectCands) != 2 || dcInv.DirectCands[0] != "203.0.113.5:41820" || dcInv.DirectCands[1] != "[240e:1234::1]:51235" {
+		t.Fatalf("unexpected direct cands: %+v", dcInv.DirectCands)
+	}
 }
 
 func TestScanAddrLoopbackRoundTrip(t *testing.T) {

@@ -15,6 +15,7 @@ const (
 	TopicAuth
 	TopicUsage
 	TopicSettings
+	TopicTailnet
 )
 
 // API is the contract between the MyGo portrait UI and the real/fake backend.
@@ -27,9 +28,11 @@ type API interface {
 	AccountAvatar(target, accountID, avatarURL string) []byte
 	UsageOverview(rng model.UsageRangePreset, appType string) *model.UsageOverview
 	Settings() model.AppSettings
+	TailnetStatus() model.TailnetStatus
 
 	ScanLAN(ctx context.Context) ([]model.DiscoveredHost, error)
 	Pair(ctx context.Context, hosts []string, pin string) (model.PairedHost, error)
+	PairInvite(ctx context.Context, inv model.PairingInvite, pin string) (model.PairedHost, error)
 	HandlePairingURI(ctx context.Context, raw string) (model.PairingInvite, bool, error)
 	ConnectHost(ctx context.Context, deviceID string) error
 	UnpairHost(deviceID string) error
@@ -37,6 +40,9 @@ type API interface {
 	RefreshAuth(ctx context.Context, target, accountID string) error
 	LoadUsage(ctx context.Context, rng model.UsageRangePreset, appType string) error
 	SaveSettings(s model.AppSettings) error
+	SaveNetworkSettings(net model.NetworkSettings, authKey *string) error
+	ConnectTailnet(ctx context.Context) error
+	LogoutTailnet(ctx context.Context) error
 
 	CanPinWidget() bool
 	RequestPinWidget(kind string) (bool, error)

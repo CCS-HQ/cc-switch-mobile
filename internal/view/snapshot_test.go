@@ -329,3 +329,52 @@ func TestUsageAllRangeAndHorizontalAppScroll(t *testing.T) {
 		t.Fatalf("expected selected appType 'all', got %q", appType)
 	}
 }
+
+func TestTailscaleCardAndSheet(t *testing.T) {
+	api := fake.New()
+	s := New(api)
+	defer s.Close()
+	s.SetForceDark(false)
+	s.SetTab(TabDevices)
+
+	tt := ui.NewTester(s.View, 390, 844)
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Card renders "内置 Tailscale" cleanly without "远程连接与兜底" or "未启用".
+	if !tt.HasText("内置 Tailscale") {
+		t.Fatal("expected devices card to render '内置 Tailscale'")
+	}
+	if tt.HasText("远程连接与兜底") {
+		t.Fatal("unexpected legacy title '远程连接与兜底' on devices card")
+	}
+	if tt.HasText("未启用") {
+		t.Fatal("expected disabled badge '未启用' to be hidden on devices card")
+	}
+
+	// Open configuration sheet.
+	if err := tt.Click("配置"); err != nil {
+		t.Fatalf("click 配置: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("内置 Tailscale") || !tt.HasText("未启用") || !tt.HasText("启用") {
+		t.Fatalf("expected sheet with '内置 Tailscale', '未启用', '启用', texts=%v", tt.Texts())
+	}
+	if tt.HasText("免配置 STUN 与 DHT 打洞默认开启，失败时回退至内置 Tailscale。") {
+		t.Fatal("expected deleted description text not to appear in sheet")
+	}
+	if tt.HasText("内置 Tailscale 兜底") || tt.HasText("启用内置 Tailscale") {
+		t.Fatal("unexpected legacy labels inside Tailscale sheet")
+	}
+
+	// Switch segmented control to "启用" and verify Auth Key field appears.
+	enableSeg, ok := tt.AccessByRole(ui.RoleRadio, "启用")
+	if !ok {
+		t.Fatal("expected radio segment '启用' in Tailscale sheet")
+	}
+	tt.ClickAt(enableSeg.Bounds.X+enableSeg.Bounds.W/2, enableSeg.Bounds.Y+enableSeg.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("Auth Key（可选，留空保留已保存密钥）") {
+		t.Fatalf("expected Auth Key field after enabling Tailscale, texts=%v", tt.Texts())
+	}
+}

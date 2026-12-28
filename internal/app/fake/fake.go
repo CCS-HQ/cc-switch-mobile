@@ -24,6 +24,7 @@ type Fake struct {
 	mu         sync.RWMutex
 	settings   model.AppSettings
 	conn       model.ConnectionState
+	tailnet    model.TailnetStatus
 	paired     []model.PairedHost
 	discovered []model.DiscoveredHost
 	auth       *model.AuthOverview
@@ -50,11 +51,15 @@ func New() *Fake {
 			ClientName: "Pixel 9 Pro",
 			ClientID:   "fake-phone-1",
 		},
+		tailnet: model.TailnetStatus{
+			Status: "disabled",
+		},
 		conn: model.ConnectionState{
 			Status:     "online",
 			DeviceID:   "dev-workstation",
 			DeviceName: "Jason-Workstation",
 			Host:       "192.168.1.42:15722",
+			Transport:  "lan",
 			LatencyMs:  8,
 			LastSyncAt: nowMs - 45_000,
 			HasCache:   true,
@@ -497,22 +502,34 @@ func (f *Fake) ScanLAN(context.Context) ([]model.DiscoveredHost, error) {
 	return f.DiscoveredHosts(), nil
 }
 
-func (f *Fake) Pair(_ context.Context, hosts []string, pin string) (model.PairedHost, error) {
+func (f *Fake) Pair(ctx context.Context, hosts []string, pin string) (model.PairedHost, error) {
+	return f.PairInvite(ctx, model.PairingInvite{Hosts: hosts}, pin)
+}
+
+func (f *Fake) PairInvite(_ context.Context, inv model.PairingInvite, pin string) (model.PairedHost, error) {
 	if pin != "123456" {
 		return model.PairedHost{}, errors.New("Invalid pairing code (fake expects 123456)")
 	}
 	host := "192.168.1.105:15722"
-	if len(hosts) > 0 {
-		host = hosts[0]
+	if len(inv.Hosts) > 0 {
+		host = inv.Hosts[0]
+	}
+	transport := "lan"
+	if len(inv.Hosts) == 0 && len(inv.P2PInviteKey) > 0 {
+		transport = "p2p"
+	} else if len(inv.Hosts) == 0 && inv.TailscaleHost != "" {
+		transport = "tailscale"
 	}
 	p := model.PairedHost{
-		DeviceID:   "dev-studio",
-		DeviceName: "Mac-Studio-Lab",
-		Platform:   "macos",
-		AppVersion: "4.0.63",
-		Host:       host,
-		PairedAt:   time.Now().UnixMilli(),
-		LastSeenAt: time.Now().UnixMilli(),
+		DeviceID:      "dev-studio",
+		DeviceName:    "Mac-Studio-Lab",
+		Platform:      "macos",
+		AppVersion:    "4.0.63",
+		Host:          host,
+		RemoteCands:   inv.DirectCands,
+		TailscaleHost: inv.TailscaleHost,
+		PairedAt:      time.Now().UnixMilli(),
+		LastSeenAt:    time.Now().UnixMilli(),
 	}
 	f.mu.Lock()
 	f.paired = append([]model.PairedHost{p}, f.paired...)
@@ -521,6 +538,7 @@ func (f *Fake) Pair(_ context.Context, hosts []string, pin string) (model.Paired
 		DeviceID:   p.DeviceID,
 		DeviceName: p.DeviceName,
 		Host:       p.Host,
+		Transport:  transport,
 		LatencyMs:  11,
 		LastSyncAt: p.LastSeenAt,
 		HasCache:   true,
@@ -530,13 +548,53 @@ func (f *Fake) Pair(_ context.Context, hosts []string, pin string) (model.Paired
 	return p, nil
 }
 
+func (f *Fake) TailnetStatus() model.TailnetStatus {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.tailnet
+}
+
+func (f *Fake) SaveNetworkSettings(netCfg model.NetworkSettings, authKey *string) error {
+	f.mu.Lock()
+	f.settings.Network = netCfg
+	if authKey != nil {
+		f.tailnet.HasAuthKey = *authKey != ""
+	}
+	if !netCfg.TailscaleEnabled {
+		f.tailnet.Status = "disabled"
+		f.tailnet.IP = ""
+		f.tailnet.LoginURL = ""
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicSettings, app.TopicTailnet)
+	return nil
+}
+
+func (f *Fake) ConnectTailnet(context.Context) error {
+	f.mu.Lock()
+	f.tailnet.Status = "running"
+	f.tailnet.IP = "100.88.12.99"
+	f.mu.Unlock()
+	f.emit(app.TopicTailnet)
+	return nil
+}
+
+func (f *Fake) LogoutTailnet(context.Context) error {
+	f.mu.Lock()
+	f.settings.Network.TailscaleEnabled = false
+	f.tailnet = model.TailnetStatus{Status: "disabled"}
+	f.mu.Unlock()
+	f.emit(app.TopicSettings, app.TopicTailnet)
+	return nil
+}
+
 func (f *Fake) HandlePairingURI(ctx context.Context, raw string) (model.PairingInvite, bool, error) {
 	inv, err := discovery.ParsePairingURI(raw)
 	if err != nil {
 		return inv, false, err
 	}
 	if len(inv.PIN) == 6 {
-		_, err := f.Pair(ctx, inv.Hosts, inv.PIN)
+		_, err := f.PairInvite(ctx, inv, inv.PIN)
 		return inv, err == nil, err
 	}
 	return inv, false, nil

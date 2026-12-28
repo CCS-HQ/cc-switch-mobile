@@ -25,10 +25,11 @@ var ErrUnauthorized = errors.New("unauthorized: device pairing revoked or invali
 // It deliberately bypasses system/environment HTTP proxies so LAN requests
 // never get hijacked by a VPN or proxy tool.
 type Client struct {
-	http  *http.Client
-	sse   *http.Client
-	base  string
-	token string
+	http    *http.Client
+	sse     *http.Client
+	base    string
+	token   string
+	closeFn func() error
 }
 
 // New returns a client targeting host (e.g. "192.168.1.42:15722").
@@ -43,14 +44,31 @@ func New(host, token string) *Client {
 		MaxIdleConns:    8,
 		IdleConnTimeout: 60 * time.Second,
 	}
+	return NewWithTransport(normalizeBaseURL(host), token, transport, nil)
+}
+
+// NewWithDialer returns a client that routes requests through a custom DialContext
+// (e.g., embedded Tailscale `tsnet.Server.Dial`).
+func NewWithDialer(host, token string, dialContext func(ctx context.Context, network, addr string) (net.Conn, error)) *Client {
+	transport := &http.Transport{
+		Proxy:           nil,
+		DialContext:     dialContext,
+		MaxIdleConns:    8,
+		IdleConnTimeout: 60 * time.Second,
+	}
+	return NewWithTransport(normalizeBaseURL(host), token, transport, func() error {
+		transport.CloseIdleConnections()
+		return nil
+	})
+}
+
+// NewWithTransport returns a client bound to an already-constructed transport
+// (e.g., bidirectional QUIC streams over a punched UDP socket).
+func NewWithTransport(baseURL, token string, transport *http.Transport, closeFn func() error) *Client {
 	sseTransport := transport.Clone()
-	sseTransport.ResponseHeaderTimeout = 12 * time.Second
+	sseTransport.ResponseHeaderTimeout = 15 * time.Second
 	// Requests are bound to the selected desktop, including POST bodies.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	base := strings.TrimRight(strings.TrimSpace(host), "/")
-	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-		base = "http://" + base
-	}
 	return &Client{
 		http: &http.Client{
 			Transport:     transport,
@@ -60,9 +78,26 @@ func New(host, token string) *Client {
 			Transport:     sseTransport,
 			CheckRedirect: noRedirect,
 		},
-		base:  base,
-		token: token,
+		base:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		token:   token,
+		closeFn: closeFn,
 	}
+}
+
+func normalizeBaseURL(host string) string {
+	base := strings.TrimRight(strings.TrimSpace(host), "/")
+	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		base = "http://" + base
+	}
+	return base
+}
+
+// Close releases any underlying overlay transport (e.g., QUIC link).
+func (c *Client) Close() error {
+	if c == nil || c.closeFn == nil {
+		return nil
+	}
+	return c.closeFn()
 }
 
 func (c *Client) Ping(ctx context.Context) (model.PingResponse, int64, error) {

@@ -2,6 +2,8 @@ package discovery
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,14 +71,55 @@ func ParsePairingURI(raw string) (model.PairingInvite, error) {
 			}
 			return -1
 		}, q.Get("pin"))
-		if len(hosts) == 0 {
+		var directCands []string
+		for _, dc := range strings.Split(q.Get("dc"), ",") {
+			dc = strings.TrimSpace(dc)
+			if dc == "" {
+				continue
+			}
+			host, portStr, err := net.SplitHostPort(dc)
+			if err != nil {
+				continue
+			}
+			if net.ParseIP(host) == nil {
+				continue
+			}
+			p, err := strconv.Atoi(portStr)
+			if err != nil || p < 1 || p > 65535 {
+				continue
+			}
+			directCands = append(directCands, net.JoinHostPort(host, portStr))
+		}
+		var inviteKey []byte
+		if pk := strings.TrimSpace(q.Get("pk")); pk != "" {
+			if raw, err := base64.RawURLEncoding.DecodeString(pk); err == nil && (len(raw) == 16 || len(raw) == 32) {
+				inviteKey = raw
+			} else if raw, err := hex.DecodeString(pk); err == nil && (len(raw) == 16 || len(raw) == 32) {
+				inviteKey = raw
+			} else {
+				return model.PairingInvite{}, errors.New("invalid pairing P2P invite key")
+			}
+		}
+		var tsHost string
+		if ts := strings.TrimSpace(q.Get("ts")); ts != "" {
+			h, err := normalizeHost(ts)
+			if err != nil {
+				return model.PairingInvite{}, err
+			}
+			tsHost = h
+		}
+		hasP2P := len(inviteKey) > 0
+		if len(hosts) == 0 && !hasP2P && tsHost == "" {
 			return model.PairingInvite{}, errors.New("pairing URI has no host addresses")
 		}
 		return model.PairingInvite{
-			DeviceID:   strings.TrimSpace(q.Get("id")),
-			DeviceName: strings.TrimSpace(q.Get("name")),
-			Hosts:      hosts,
-			PIN:        pin,
+			DeviceID:      strings.TrimSpace(q.Get("id")),
+			DeviceName:    strings.TrimSpace(q.Get("name")),
+			Hosts:         hosts,
+			PIN:           pin,
+			DirectCands:   directCands,
+			P2PInviteKey:  inviteKey,
+			TailscaleHost: tsHost,
 		}, nil
 	}
 

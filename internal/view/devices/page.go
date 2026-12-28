@@ -27,23 +27,28 @@ const (
 	sheetURI
 	sheetManual
 	sheetConfirmUnpair
+	sheetNetwork
 )
 
-// Page renders Tab 3: LAN discovery, 6-digit PIN pairing, QR/URI pairing, and paired hosts.
+// Page renders Tab 3: LAN discovery, 6-digit PIN pairing, QR/URI pairing,
+// remote P2P / built-in Tailscale fallback settings, and paired hosts.
 type Page struct {
-	api         app.API
-	onPaired    func()
-	onToast     func(string, bool)
-	sheet       sheetKind
-	targetName  string
-	targetID    string
-	targetHosts []string
-	pinText     string
-	uriText     string
-	manualHost  string
-	sheetErr    string
-	busy        bool
-	cancelPair  context.CancelFunc
+	api            app.API
+	onPaired       func()
+	onToast        func(string, bool)
+	sheet          sheetKind
+	targetName     string
+	targetID       string
+	targetInvite   model.PairingInvite
+	pinText        string
+	uriText        string
+	manualHost     string
+	tsEnabledDraft bool
+	tsKeyDraft     string
+	tsCtrlDraft    string
+	sheetErr       string
+	busy           bool
+	cancelPair     context.CancelFunc
 }
 
 func New(api app.API, onPaired func(), onToast func(string, bool)) *Page {
@@ -55,11 +60,30 @@ func New(api app.API, onPaired func(), onToast func(string, bool)) *Page {
 }
 
 func (p *Page) OpenPINFor(name string, hosts []string) {
+	p.OpenPINForInvite(model.PairingInvite{
+		DeviceName: name,
+		Hosts:      hosts,
+	})
+}
+
+func (p *Page) OpenPINForInvite(inv model.PairingInvite) {
 	p.closePair()
 	p.sheet = sheetPIN
-	p.targetName = name
-	p.targetHosts = hosts
+	p.targetName = inv.DeviceName
+	if p.targetName == "" && len(inv.Hosts) > 0 {
+		p.targetName = inv.Hosts[0]
+	}
+	p.targetInvite = inv
 	p.pinText = ""
+	p.sheetErr = ""
+}
+
+func (p *Page) OpenNetworkSheet() {
+	st := p.api.Settings().Network
+	p.sheet = sheetNetwork
+	p.tsEnabledDraft = st.TailscaleEnabled
+	p.tsCtrlDraft = st.TailscaleControlURL
+	p.tsKeyDraft = ""
 	p.sheetErr = ""
 }
 
@@ -76,6 +100,7 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 	discovered := p.api.DiscoveredHosts()
 	conn := p.api.Connection()
 	scanning := p.api.Scanning()
+	ts := p.api.TailnetStatus()
 
 	// 3-column quick-action tile grid
 	ui.Grid(c).ColumnTracks(ui.Fr(1), ui.Fr(1), ui.Fr(1)).GapX(8).Children(func() {
@@ -93,6 +118,30 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 			p.sheet = sheetManual
 			p.manualHost = ""
 			p.sheetErr = ""
+		})
+	})
+
+	// Built-in Tailscale fallback card
+	kit.Card(c.Key("card:network")).Padding(12, theme.CardPad).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
+				kit.IconBox(c, "layers", 36, 18, theme.RadiusField, k.ChartAltSoft, k.ChartAltText)
+				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						theme.Text(c, theme.TextBodyStrong, i18n.T("内置 Tailscale")).SingleLine()
+						if ts.Status != "disabled" {
+							badgeText, badgeTone := tailnetBadge(ts)
+							kit.Badge(c, badgeText, badgeTone)
+						}
+					})
+					if ts.Status == "running" && ts.IP != "" {
+						theme.Num(c, theme.TextMini, ts.IP).TextColor(k.Muted).SingleLine()
+					}
+				})
+			})
+			kit.SecondaryButton(c, i18n.T("配置"), "", func() {
+				p.OpenNetworkSheet()
+			}).Height(36)
 		})
 	})
 
@@ -139,6 +188,21 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 	})
 }
 
+func tailnetBadge(ts model.TailnetStatus) (string, kit.BadgeTone) {
+	switch ts.Status {
+	case "running":
+		return i18n.T("已就绪"), kit.BadgeOk
+	case "starting":
+		return i18n.T("连接中…"), kit.BadgeWarn
+	case "needs_login":
+		return i18n.T("待登录授权"), kit.BadgeWarn
+	case "error":
+		return i18n.T("异常"), kit.BadgeBad
+	default:
+		return i18n.T("未启用"), kit.BadgeNeutral
+	}
+}
+
 func (p *Page) actionTile(c *ui.Context, key, label, icon string, soft, fg ui.Color, spinning bool, onClick func()) {
 	k := theme.Tokens(c)
 	tile := ui.ButtonBase(c.Key("act:"+key)).
@@ -179,6 +243,8 @@ func (p *Page) Overlay(c *ui.Context, run kit.Runner) {
 		p.manualSheet(c, run)
 	case sheetConfirmUnpair:
 		p.confirmUnpairSheet(c, run)
+	case sheetNetwork:
+		p.networkSheet(c, run)
 	}
 }
 
@@ -199,14 +265,26 @@ func (p *Page) pairedCard(c *ui.Context, h model.PairedHost, active bool, conn m
 				kit.IconBox(c, "laptop", 38, 19, theme.RadiusField, iconBg, iconFg)
 				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 					theme.Text(c, theme.TextBodyStrong, h.DeviceName).SingleLine()
-					theme.Num(c, theme.TextMini, fmt.Sprintf("%s · %s", h.Host, strings.ToUpper(h.Platform))).TextColor(k.Muted).SingleLine()
+					sub := fmt.Sprintf("%s · %s", h.Host, strings.ToUpper(h.Platform))
+					if h.Host == "" {
+						sub = strings.ToUpper(h.Platform)
+					}
+					theme.Num(c, theme.TextMini, sub).TextColor(k.Muted).SingleLine()
 				})
 			})
-			if active && conn.Status == "online" {
-				kit.Badge(c, i18n.T("当前连接"), kit.BadgeOk)
-			} else if active && conn.Status == "offline" {
-				kit.Badge(c, i18n.T("离线快照"), kit.BadgeWarn)
-			}
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+				if active && conn.Status == "online" {
+					switch conn.Transport {
+					case "p2p":
+						kit.Badge(c, i18n.T("P2P 直连"), kit.BadgeTeal)
+					case "tailscale":
+						kit.Badge(c, i18n.T("Tailscale"), kit.BadgeIndigo)
+					}
+					kit.Badge(c, i18n.T("当前连接"), kit.BadgeOk)
+				} else if active && conn.Status == "offline" {
+					kit.Badge(c, i18n.T("离线快照"), kit.BadgeWarn)
+				}
+			})
 		})
 		ui.Box(c).Height(1).Background(k.Hair)
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
@@ -326,7 +404,7 @@ func (p *Page) pairURI(raw string, run kit.Runner) {
 		return err
 	}, func(err error) {
 		if err == nil && !paired {
-			p.OpenPINFor(inv.DeviceName, inv.Hosts)
+			p.OpenPINForInvite(inv)
 			return
 		}
 		p.finishPair(err)
@@ -355,9 +433,9 @@ func (p *Page) pinSheet(c *ui.Context, run kit.Runner) {
 			p.sheetErr = i18n.T("输入 6 位配对码")
 			return
 		}
-		hosts := append([]string(nil), p.targetHosts...)
+		inv := p.targetInvite
 		p.startPair(run, func(ctx context.Context) error {
-			_, err := p.api.Pair(ctx, hosts, pin)
+			_, err := p.api.PairInvite(ctx, inv, pin)
 			return err
 		}, p.finishPair)
 	}
@@ -453,6 +531,7 @@ func (p *Page) pinSheet(c *ui.Context, run kit.Runner) {
 func (p *Page) uriSheet(c *ui.Context, run kit.Runner) {
 	k := theme.Tokens(c)
 	kit.BottomSheet(c, i18n.T("扫码或粘贴配对链接"), p.closePair, func() {
+		theme.Text(c, theme.TextCaption, i18n.T("远程链接支持免服务器 P2P 打洞与 Tailscale 兜底。")).TextColor(k.Muted)
 		ui.TextInput(c.Key("uri:input"), &p.uriText).Placeholder("ccswitch-mobile://pair?...").Height(theme.ControlHigh)
 		kit.SecondaryButton(c, i18n.T("从剪贴板粘贴"), "", func() {
 			if raw, err := mygo.Clipboard.ReadFormat(transfer.Text); err == nil && len(raw) > 0 {
@@ -488,7 +567,117 @@ func (p *Page) manualSheet(c *ui.Context, _ kit.Runner) {
 				p.sheetErr = err.Error()
 				return
 			}
-			p.OpenPINFor(inv.Hosts[0], inv.Hosts)
+			p.OpenPINForInvite(inv)
+		})
+	})
+}
+
+func (p *Page) networkSheet(c *ui.Context, run kit.Runner) {
+	k := theme.Tokens(c)
+	ts := p.api.TailnetStatus()
+	kit.BottomSheet(c, i18n.T("内置 Tailscale"), func() {
+		p.sheet = sheetNone
+	}, func() {
+		mode := "off"
+		if p.tsEnabledDraft {
+			mode = "on"
+		}
+		kit.Segmented(c, mode, []kit.SegmentOption{
+			{Value: "off", Label: i18n.T("未启用")},
+			{Value: "on", Label: i18n.T("启用")},
+		}, func(v string) {
+			p.tsEnabledDraft = v == "on"
+		})
+
+		if ts.Status != "disabled" {
+			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				bt, tone := tailnetBadge(ts)
+				kit.Badge(c, bt, tone)
+				if ts.IP != "" {
+					theme.Num(c, theme.TextCaption, ts.IP).TextColor(k.OkText)
+				}
+			})
+		}
+
+		if p.tsEnabledDraft {
+			ui.Column(c).Gap(6).Children(func() {
+				theme.Text(c, theme.TextCaption, i18n.T("Auth Key（可选，留空保留已保存密钥）")).TextColor(k.Muted)
+				ui.TextInput(c.Key("net:tskey"), &p.tsKeyDraft).Placeholder("tskey-auth-...").Height(theme.ControlHigh)
+			})
+			ui.Column(c).Gap(6).Children(func() {
+				theme.Text(c, theme.TextCaption, i18n.T("Control URL（Headscale 可选）")).TextColor(k.Muted)
+				ui.TextInput(c.Key("net:tsctrl"), &p.tsCtrlDraft).Placeholder("https://controlplane.tailscale.com").Height(theme.ControlHigh)
+			})
+		}
+		if ts.LoginURL != "" {
+			ui.Column(c).Background(k.WarnSoft).Radius(theme.RadiusSm).Padding(8, 10).Gap(6).Children(func() {
+				theme.Text(c, theme.TextMini, ts.LoginURL).TextColor(k.WarnText)
+				kit.SecondaryButton(c, i18n.T("复制授权链接"), "", func() {
+					_ = mygo.Clipboard.Write(transfer.TextData(ts.LoginURL))
+					if p.onToast != nil {
+						p.onToast(i18n.T("已复制授权链接"), false)
+					}
+				}).Height(34)
+			})
+		}
+		if ts.LastError != "" {
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, ts.LastError).TextColor(k.BadText)
+			})
+		}
+		if p.sheetErr != "" {
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			})
+		}
+
+		ui.Row(c).Gap(8).Children(func() {
+			if ts.Status != "disabled" {
+				kit.SecondaryButton(c, i18n.T("注销节点"), "", func() {
+					run(func() error {
+						return p.api.LogoutTailnet(context.Background())
+					}, func(err error) {
+						if err != nil {
+							p.sheetErr = err.Error()
+						} else {
+							p.tsEnabledDraft = false
+						}
+					})
+				}).Grow(1)
+			}
+			kit.PrimaryButton(c, i18n.T("保存设置"), func() {
+				netCfg := model.NetworkSettings{
+					TailscaleEnabled:    p.tsEnabledDraft,
+					TailscaleControlURL: strings.TrimSpace(p.tsCtrlDraft),
+				}
+				var keyPtr *string
+				if kTrim := strings.TrimSpace(p.tsKeyDraft); kTrim != "" {
+					keyPtr = &kTrim
+				}
+				run(func() error {
+					if err := p.api.SaveNetworkSettings(netCfg, keyPtr); err != nil {
+						return err
+					}
+					if netCfg.TailscaleEnabled {
+						go func() {
+							ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+							defer cancel()
+							_ = p.api.ConnectTailnet(ctx)
+						}()
+					}
+					return nil
+				}, func(err error) {
+					if err != nil {
+						p.sheetErr = err.Error()
+						return
+					}
+					p.tsKeyDraft = ""
+					p.sheet = sheetNone
+					if p.onToast != nil {
+						p.onToast(i18n.T("已保存网络设置"), false)
+					}
+				})
+			}).Grow(1)
 		})
 	})
 }

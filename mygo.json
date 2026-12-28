@@ -1,7 +1,7 @@
 {
   "name": "CC Switch Mobile",
   "identifier": "com.ccswitch.mobile",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "urlSchemes": ["ccswitch-mobile"],
   "out": "build",
   "resourcesExclude": ["icon*.png"],
