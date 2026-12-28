@@ -103,6 +103,58 @@ func (c *Client) GetAuthOverview(ctx context.Context) (model.AuthOverview, error
 	return out, err
 }
 
+// GetAccountAvatar fetches an account avatar image from the desktop LAN companion
+// proxy endpoint without accepting or sending arbitrary external URLs.
+func (c *Client) GetAccountAvatar(ctx context.Context, target, accountID string) ([]byte, error) {
+	target = strings.TrimSpace(target)
+	accountID = strings.TrimSpace(accountID)
+	if target == "" || accountID == "" {
+		return nil, errors.New("avatar target and accountId are required")
+	}
+	q := url.Values{
+		"target":    {target},
+		"accountId": {accountID},
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/auth/avatar?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "image/png, image/jpeg, image/webp, image/gif, image/*")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		text := strings.TrimSpace(string(msg))
+		if text == "" {
+			text = http.StatusText(resp.StatusCode)
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, text)
+	}
+	const maxAvatarBytes = 2 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("empty avatar response")
+	}
+	if len(data) > maxAvatarBytes {
+		return nil, errors.New("avatar response exceeds 2 MiB")
+	}
+	return data, nil
+}
+
 func (c *Client) RefreshAuth(ctx context.Context, target, accountID string) (model.AuthOverview, error) {
 	body := map[string]any{}
 	if target != "" {

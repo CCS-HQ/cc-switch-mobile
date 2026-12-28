@@ -218,25 +218,57 @@ func widgetRangeLabel(rng model.UsageRangePreset) string {
 		return i18n.T("14天")
 	case model.Range30d:
 		return i18n.T("30天")
+	case model.RangeAll:
+		return i18n.T("全部")
 	default:
 		return i18n.T("7天")
 	}
 }
 
 func widgetAppLabel(appType string) string {
-	switch strings.ToLower(appType) {
+	switch strings.ToLower(strings.TrimSpace(appType)) {
 	case "", "all":
 		return i18n.T("全部")
 	case "claude":
 		return "Claude"
-	case "codex":
-		return "Codex"
-	case "agy":
-		return "Antigravity"
-	case "gemini":
-		return "Gemini"
 	case "claude-desktop":
 		return "Claude Desk"
+	case "codex":
+		return "Codex"
+	case "gemini":
+		return "Gemini"
+	case "grokbuild":
+		return "Grok"
+	case "opencode":
+		return "OpenCode"
+	case "openclaw":
+		return "OpenClaw"
+	case "hermes":
+		return "Hermes"
+	case "pi":
+		return "Pi"
+	case "mcode":
+		return "MiniMax"
+	case "kimi":
+		return "Kimi"
+	case "dsh":
+		return "DSH"
+	case "qoder":
+		return "Qoder"
+	case "agy":
+		return "Antigravity"
+	case "omp":
+		return "Oh My Pi"
+	case "copilot":
+		return "Copilot"
+	case "workbuddy":
+		return "WorkBuddy"
+	case "codebuddy":
+		return "CodeBuddy"
+	case "zcode":
+		return "ZCode"
+	case "stepcode":
+		return "Step Code"
 	default:
 		return appType
 	}

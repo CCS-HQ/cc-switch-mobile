@@ -14,7 +14,7 @@ import (
 	"ccswitch-mobile/internal/view"
 )
 
-const phoneBackground = "light-dark(#F6F5F2, #101114)"
+const phoneBackground = "light-dark(#F7F6F3, #0D0E12)"
 
 func main() {
 	mygo.App.SetName("CC Switch Mobile")

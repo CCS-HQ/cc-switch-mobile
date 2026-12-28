@@ -1,9 +1,14 @@
 package fake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"sync"
 	"time"
 
@@ -22,6 +27,7 @@ type Fake struct {
 	paired     []model.PairedHost
 	discovered []model.DiscoveredHost
 	auth       *model.AuthOverview
+	avatars    map[string][]byte
 	usage      *model.UsageOverview
 	subs       map[int]func(app.Topic)
 	nextSub    int
@@ -131,6 +137,7 @@ func New() *Fake {
 						{
 							ID:          "codex-1",
 							Login:       "jason@openai.test",
+							AvatarURL:   "https://avatars.example.test/codex-1.png",
 							Badge:       "Pro 200",
 							Domain:      "chatgpt.com",
 							IsDefault:   true,
@@ -172,6 +179,7 @@ func New() *Fake {
 						{
 							ID:          "gh-1",
 							Login:       "jason-dev",
+							AvatarURL:   "https://avatars.githubusercontent.com/u/10240?v=4",
 							Badge:       "Pro+",
 							Domain:      "github.com",
 							IsDefault:   true,
@@ -192,6 +200,7 @@ func New() *Fake {
 						{
 							ID:          "dsh-1",
 							Login:       "138****8820",
+							AvatarURL:   "https://platform.deepseek.com/avatars/dsh-1.png",
 							Domain:      "platform.deepseek.com",
 							IsDefault:   true,
 							QueriedAt:   nowMs - 360_000,
@@ -205,11 +214,69 @@ func New() *Fake {
 				},
 			},
 		},
+		avatars: map[string][]byte{
+			"codex_oauth|codex-1":  renderSampleAvatarPNG(color.NRGBA{30, 122, 138, 255}, color.NRGBA{47, 156, 174, 255}, color.NRGBA{236, 249, 251, 255}),
+			"github_copilot|gh-1":  renderSampleAvatarPNG(color.NRGBA{191, 74, 32, 255}, color.NRGBA{234, 119, 78, 255}, color.NRGBA{255, 244, 238, 255}),
+			"dsh_account|dsh-1":    renderSampleAvatarPNG(color.NRGBA{86, 88, 168, 255}, color.NRGBA{115, 117, 199, 255}, color.NRGBA{242, 243, 255, 255}),
+		},
 		subs: map[int]func(app.Topic){},
 	}
 
 	f.usage = buildSampleUsage(now)
 	return f
+}
+
+func renderSampleAvatarPNG(c1, c2, fg color.NRGBA) []byte {
+	const sz = 64
+	img := image.NewNRGBA(image.Rect(0, 0, sz, sz))
+	lerp := func(a, b uint8, t float64) uint8 {
+		return uint8(math.Round(float64(a)*(1-t) + float64(b)*t))
+	}
+	blend := func(dst, src color.NRGBA, a float64) color.NRGBA {
+		if a <= 0 {
+			return dst
+		}
+		if a >= 1 {
+			return src
+		}
+		return color.NRGBA{
+			R: lerp(dst.R, src.R, a),
+			G: lerp(dst.G, src.G, a),
+			B: lerp(dst.B, src.B, a),
+			A: 255,
+		}
+	}
+	smoothEdge := func(dist, radius float64) float64 {
+		return math.Max(0, math.Min(1, radius-dist+0.5))
+	}
+	for y := range sz {
+		for x := range sz {
+			fx := float64(x) + 0.5
+			fy := float64(y) + 0.5
+			t := (fx + fy) / float64(2*sz)
+			bg := color.NRGBA{
+				R: lerp(c1.R, c2.R, t),
+				G: lerp(c1.G, c2.G, t),
+				B: lerp(c1.B, c2.B, t),
+				A: 255,
+			}
+			// Subtle top-left studio glow.
+			glowDist := math.Hypot(fx-20, fy-16)
+			glow := math.Max(0, 1-glowDist/42) * 0.22
+			col := blend(bg, fg, glow)
+			// Minimal geometric user silhouette (head + shoulders).
+			headDist := math.Hypot(fx-32, fy-24)
+			bodyDist := math.Hypot((fx-32)/1.18, fy-55)
+			alpha := math.Max(smoothEdge(headDist, 10.5), smoothEdge(bodyDist, 19.5))
+			col = blend(col, fg, alpha*0.94)
+			img.SetNRGBA(x, y, col)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 func buildSampleUsage(now time.Time) *model.UsageOverview {
@@ -269,6 +336,7 @@ func buildSampleUsage(now time.Time) *model.UsageOverview {
 			RealTotalTokens:          realTotal,
 			CacheHitRate:             hit,
 		},
+		VisibleApps: []string{"claude", "codex", "gemini", "agy", "copilot", "kimi", "dsh", "opencode"},
 		ByApp: []model.UsageSummaryApp{
 			{AppType: "claude", Summary: model.UsageSummary{TotalRequests: 682, TotalCost: "12.480000", RealTotalTokens: 19200000, CacheHitRate: 0.86, SuccessRate: 99.4}},
 			{AppType: "codex", Summary: model.UsageSummary{TotalRequests: 394, TotalCost: "6.140000", RealTotalTokens: 9840000, CacheHitRate: 0.81, SuccessRate: 99.0}},
@@ -373,10 +441,46 @@ func (f *Fake) AuthOverview() *model.AuthOverview {
 	return f.auth
 }
 
-func (f *Fake) UsageOverview(_ model.UsageRangePreset, _ string) *model.UsageOverview {
+func (f *Fake) AccountAvatar(target, accountID, _ string) []byte {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.usage
+	return f.avatars[target+"|"+accountID]
+}
+
+func (f *Fake) UsageOverview(_ model.UsageRangePreset, appType string) *model.UsageOverview {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if f.usage == nil {
+		return nil
+	}
+	if appType == "" || appType == "all" {
+		return f.usage
+	}
+	out := *f.usage
+	out.Summary = model.UsageSummary{TotalCost: "0.000000"}
+	for _, a := range f.usage.ByApp {
+		if a.AppType == appType {
+			out.Summary = a.Summary
+			break
+		}
+	}
+	out.Providers = nil
+	for _, p := range f.usage.Providers {
+		if p.AppType == appType {
+			out.Providers = append(out.Providers, p)
+		}
+	}
+	out.RecentLogs = nil
+	for _, l := range f.usage.RecentLogs {
+		if l.AppType == appType {
+			out.RecentLogs = append(out.RecentLogs, l)
+		}
+	}
+	if out.Summary.TotalRequests == 0 {
+		out.Trends = nil
+		out.Models = nil
+	}
+	return &out
 }
 
 func (f *Fake) Settings() model.AppSettings {

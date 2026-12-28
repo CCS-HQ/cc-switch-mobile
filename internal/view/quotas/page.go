@@ -59,9 +59,9 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 	k := theme.Tokens(c)
 	conn := p.api.Connection()
 	if conn.Status == "disconnected" {
-		kit.Card(c).AlignItems(ui.Center).Padding(32, 20).Gap(12).Children(func() {
-			ui.Box(c).Size(52, 52).Radius(theme.RadiusFull).Background(k.AccentSoft).Center().Children(func() {
-				ui.Icon(c, kit.IconSVG("radar")).Size(26, 26).TextColor(k.AccentText)
+		kit.Card(c).AlignItems(ui.Center).Padding(36, 22).Gap(12).Children(func() {
+			ui.Box(c).Size(68, 68).Radius(theme.RadiusFull).Background(k.AccentSoft).Center().Children(func() {
+				kit.IconBox(c, "radar", 48, 24, theme.RadiusFull, k.Card, k.AccentText).Border(1, k.CardBorder)
 			})
 			theme.Text(c, theme.TextSection, i18n.T("尚未配对桌面端"))
 			theme.Text(c, theme.TextCaption, i18n.T("请先在电脑端 CC Switch「设置 › 网络」开启「连接手机端」，然后在此探测或扫码配对。")).
@@ -73,7 +73,10 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 
 	ov := p.api.AuthOverview()
 	if ov == nil || len(ov.Sections) == 0 {
-		kit.Card(c).AlignItems(ui.Center).Padding(28, 20).Gap(10).Children(func() {
+		kit.Card(c).AlignItems(ui.Center).Padding(30, 20).Gap(10).Children(func() {
+			ui.Box(c).Size(60, 60).Radius(theme.RadiusFull).Background(k.Track).Center().Children(func() {
+				kit.IconBox(c, "gauge", 42, 20, theme.RadiusFull, k.Card, k.Muted).Border(1, k.CardBorder)
+			})
 			theme.Text(c, theme.TextSection, i18n.T("暂无可显示的授权账号"))
 			theme.Text(c, theme.TextCaption, i18n.T("桌面端授权中心暂未收录账号，或全部账号组已被隐藏。")).
 				TextColor(k.Muted).TextAlign(ui.Center)
@@ -82,18 +85,24 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 		return
 	}
 
-	// Count total accounts and visible services.
+	// Count total services, accounts, and warnings.
 	serviceCount := 0
 	accountCount := 0
+	warnCount := 0
 	for _, s := range ov.Sections {
 		if len(s.Accounts) == 0 {
 			continue
 		}
 		serviceCount++
 		accountCount += len(s.Accounts)
+		for _, acc := range s.Accounts {
+			if accountHasWarning(acc) {
+				warnCount++
+			}
+		}
 	}
 
-	// Filter segmented control + summary line.
+	// Filter segmented control + concise summary bar.
 	ui.Column(c).Gap(8).Children(func() {
 		kit.Segmented(c, p.filter, []kit.SegmentOption{
 			{Value: "all", Label: i18n.T("全部")},
@@ -101,42 +110,50 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 		}, func(v string) {
 			p.filter = v
 		})
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
-			theme.Text(c, theme.TextCaption, i18n.Tf("%d 个服务 · %d 个账号", serviceCount, accountCount)).TextColor(k.Muted)
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				theme.Num(c, theme.TextCaption, i18n.Tf("%d 个服务 · %d 个账号", serviceCount, accountCount)).TextColor(k.Muted)
+				if warnCount > 0 {
+					kit.Badge(c, fmt.Sprintf("! %d", warnCount), kit.BadgeWarn)
+				}
+			})
 			theme.Num(c, theme.TextCaption, i18n.Tf("更新于 %s", kit.FormatRelativeMs(ov.GeneratedAt))).TextColor(k.Muted)
 		})
 	})
 
-	shownAny := false
-	for _, sec := range ov.Sections {
-		var accounts []model.AuthAccount
-		for _, acc := range sec.Accounts {
-			if p.filter == "warn" && !accountHasWarning(acc) {
+	ui.Column(c.Key("qlist:" + p.filter)).Gap(theme.CardGap).Transition(theme.SubTabTransition()).Children(func() {
+		shownAny := false
+		for _, sec := range ov.Sections {
+			var accounts []model.AuthAccount
+			for _, acc := range sec.Accounts {
+				if p.filter == "warn" && !accountHasWarning(acc) {
+					continue
+				}
+				accounts = append(accounts, acc)
+			}
+			if len(accounts) == 0 {
 				continue
 			}
-			accounts = append(accounts, acc)
+			shownAny = true
+			p.sectionCard(c, sec, accounts, ov.QuotaDisplay, ov.ShowQuotaPace, run)
 		}
-		if len(accounts) == 0 {
-			continue
-		}
-		shownAny = true
-		p.sectionCard(c, sec, accounts, ov.QuotaDisplay, ov.ShowQuotaPace, run)
-	}
 
-	if !shownAny {
-		kit.Card(c).AlignItems(ui.Center).Padding(24, 16).Gap(6).Children(func() {
-			theme.Text(c, theme.TextBody, i18n.T("暂无可显示的授权账号")).TextColor(k.Muted)
-		})
-	}
+		if !shownAny {
+			kit.Card(c).AlignItems(ui.Center).Padding(26, 16).Gap(6).Children(func() {
+				theme.Text(c, theme.TextBody, i18n.T("暂无可显示的授权账号")).TextColor(k.Muted)
+			})
+		}
+	})
 }
 
 func (p *Page) sectionCard(c *ui.Context, sec model.AuthSection, accounts []model.AuthAccount, quotaDisplay string, showPace bool, run kit.Runner) {
 	k := theme.Tokens(c)
 	kit.Card(c.Key("sec:" + sec.Target)).Gap(12).Children(func() {
-		// Section header
+		// Section header with real cc-switch brand emblem
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				theme.Text(c, theme.TextSection, sec.Name)
+			ui.Row(c).AlignItems(ui.Center).Gap(9).Shrink(1).MinWidth(0).Children(func() {
+				kit.BrandIconBox(c, kit.ResolveAuthSectionIcon(sec), sec.Name, 32, theme.RadiusField)
+				theme.Text(c, theme.TextSection, sec.Name).SingleLine()
 				kit.Badge(c, fmt.Sprintf("%d", len(accounts)), kit.BadgeNeutral)
 			})
 			target := sec.Target
@@ -149,17 +166,27 @@ func (p *Page) sectionCard(c *ui.Context, sec model.AuthSection, accounts []mode
 			if i > 0 {
 				ui.Box(c).Height(1).Background(k.Hair)
 			}
-			p.accountBlock(c, acc, quotaDisplay, showPace)
+			p.accountBlock(c, sec.Target, acc, quotaDisplay, showPace)
 		}
 	})
 }
 
-func (p *Page) accountBlock(c *ui.Context, acc model.AuthAccount, quotaDisplay string, showPace bool) {
+func (p *Page) accountBlock(c *ui.Context, target string, acc model.AuthAccount, quotaDisplay string, showPace bool) {
 	k := theme.Tokens(c)
-	ui.Column(c.Key("acc:" + acc.ID)).Gap(8).Children(func() {
-		// Account title + badges
+	avatarBytes := p.api.AccountAvatar(target, acc.ID, acc.AvatarURL)
+	avatarKey := target + "\x00" + acc.ID + "\x00" + acc.AvatarURL
+	ui.Column(c.Key("acc:" + acc.ID)).Gap(10).Children(func() {
+		// Account avatar + title + domain + semantic badges
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			theme.Text(c, theme.TextBodyStrong, acc.Login).SingleLine().Shrink(1).MinWidth(0)
+			ui.Row(c).AlignItems(ui.Center).Gap(9).Shrink(1).MinWidth(0).Children(func() {
+				kit.AccountAvatar(c, acc.Login, avatarKey, avatarBytes, 28)
+				ui.Column(c).Gap(1).Shrink(1).MinWidth(0).Children(func() {
+					theme.Text(c, theme.TextBodyStrong, acc.Login).SingleLine()
+					if acc.Domain != "" {
+						theme.Text(c, theme.TextMini, acc.Domain).TextColor(k.Muted).SingleLine()
+					}
+				})
+			})
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
 				if acc.Badge != "" {
 					kit.Badge(c, acc.Badge, kit.BadgeAccent)
@@ -172,16 +199,18 @@ func (p *Page) accountBlock(c *ui.Context, acc model.AuthAccount, quotaDisplay s
 			})
 		})
 
-		// Quota rows or status note
+		// Full-width quota bars or status note
 		switch {
 		case len(acc.Rows) > 0:
-			ui.Column(c).Gap(6).Children(func() {
+			ui.Column(c).Gap(9).Children(func() {
 				for _, r := range acc.Rows {
 					kit.QuotaBar(c, r, quotaDisplay, showPace)
 				}
 			})
 		case acc.QuotaStatus == "failed" && acc.Error != "":
-			theme.Text(c, theme.TextCaption, i18n.T("查询失败")+": "+acc.Error).TextColor(k.BadText)
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, i18n.T("查询失败")+": "+acc.Error).TextColor(k.BadText)
+			})
 		case acc.Note != "":
 			theme.Text(c, theme.TextCaption, acc.Note).TextColor(k.Muted)
 		default:

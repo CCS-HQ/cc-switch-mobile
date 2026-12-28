@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"ccswitch-mobile/internal/app/fake"
+	"ccswitch-mobile/internal/model"
 	"ccswitch-mobile/internal/view/theme"
 )
 
@@ -38,6 +40,12 @@ func TestPhoneSnapshots(t *testing.T) {
 		{"quotas-dark", true, TabQuotas, nil},
 		{"usage-light", false, TabUsage, nil},
 		{"usage-dark", true, TabUsage, nil},
+		{"usage-models-light", false, TabUsage, func(_ *fake.Fake, s *Shell) {
+			s.UsagePage().SetBreakdownTab("models")
+		}},
+		{"usage-logs-dark", true, TabUsage, func(_ *fake.Fake, s *Shell) {
+			s.UsagePage().SetBreakdownTab("logs")
+		}},
 		{"devices-light", false, TabDevices, nil},
 		{"devices-dark", true, TabDevices, nil},
 		{"widget-compact-light", false, TabUsage, func(_ *fake.Fake, s *Shell) {
@@ -159,5 +167,165 @@ func TestWidgetStudioAndDeepLink(t *testing.T) {
 
 	if got := api.Settings().NormalizedWidget().Metric; got != "cost" {
 		t.Fatalf("expected persisted widget metric 'cost', got %q", got)
+	}
+}
+
+func TestMotionTransitions(t *testing.T) {
+	api := fake.New()
+	s := New(api)
+	defer s.Close()
+	s.SetForceDark(false)
+	s.SetTab(TabQuotas)
+
+	tt := ui.NewTester(s.View, 390, 844)
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Switch tabs: Quotas -> Usage -> Devices and ensure transition animates & settles.
+	if err := tt.Click("用量"); err != nil {
+		t.Fatalf("click usage tab: %v", err)
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected pending animation frame after switching to usage tab")
+	}
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	if img := tt.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("empty image mid-transition to usage tab")
+	}
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+
+	// Click Est. Cost metric card and verify segmented/chart animations settle cleanly.
+	if err := tt.Click("预估费用"); err != nil {
+		t.Fatalf("click cost metric card: %v", err)
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected pending animation frame after selecting cost metric")
+	}
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+
+	// Switch to Devices tab.
+	if err := tt.Click("设备"); err != nil {
+		t.Fatalf("click devices tab: %v", err)
+	}
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+
+	// Open and close the Widget Studio bottom sheet to verify overlay Enter/Exit transitions.
+	s.SetTab(TabUsage)
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+	s.UsagePage().OpenWidgetStudio("compact")
+	tt.Frame()
+	if !tt.FramePending() {
+		t.Fatal("expected pending animation frame when opening widget studio sheet")
+	}
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+
+	s.UsagePage().CloseWidgetStudio()
+	tt.Frame()
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("统计周期") {
+		t.Fatal("expected widget studio sheet to finish exiting and unmount")
+	}
+}
+
+func TestUsageAllRangeAndHorizontalAppScroll(t *testing.T) {
+	api := fake.New()
+	s := New(api)
+	defer s.Close()
+	s.SetForceDark(false)
+	s.SetTab(TabUsage)
+
+	tt := ui.NewTester(s.View, 390, 844)
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Top range Segmented must include "全部" (RangeAll).
+	allRange, ok := tt.AccessByRole(ui.RoleRadio, "全部")
+	if !ok {
+		t.Fatal("expected '全部' radio option in Usage range selector")
+	}
+	tt.ClickAt(allRange.Bounds.X+allRange.Bounds.W/2, allRange.Bounds.Y+allRange.Bounds.H/2)
+	tt.Frame()
+	if rng, _ := s.UsagePage().CurrentFilter(); rng != model.RangeAll {
+		t.Fatalf("expected RangeAll after clicking '全部' range option, got %q", rng)
+	}
+
+	// App filter rail must genuinely overflow horizontally on a 390dp phone screen.
+	_, maxX := s.UsagePage().AppScrollX()
+	if maxX <= 40 {
+		t.Fatalf("expected horizontal app rail overflow (maxX > 40), got maxX=%v", maxX)
+	}
+
+	allChip, ok := tt.AccessByRole(ui.RoleButton, "全部")
+	if !ok {
+		t.Fatal("expected '全部' app chip button in Usage app rail")
+	}
+	y := allChip.Bounds.Y + allChip.Bounds.H/2
+
+	// Horizontal touch swipe scrolls the app rail right.
+	tt.FingerDown(320, y)
+	tt.Advance(time.Millisecond)
+	tt.FingerMove(120, y)
+	tt.Frame()
+	tt.FingerUp(120, y)
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	afterSwipe, _ := s.UsagePage().AppScrollX()
+	if afterSwipe <= 100 {
+		t.Fatalf("expected horizontal swipe to scroll app rail past 100, got X=%v (maxX=%v)", afterSwipe, maxX)
+	}
+
+	// Click OpenCode while scrolled to the right edge of the rail.
+	if err := tt.Click("OpenCode"); err != nil {
+		t.Fatalf("click OpenCode chip after scrolling: %v", err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if _, appType := s.UsagePage().CurrentFilter(); appType != "opencode" {
+		t.Fatalf("expected selected appType 'opencode', got %q", appType)
+	}
+
+	// Vertical mouse-wheel notches over the app rail map to horizontal scrolling (left then right).
+	beforeWheelLeft, _ := s.UsagePage().AppScrollX()
+	tt.Wheel(200, y, 0, -200)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	afterWheelLeft, _ := s.UsagePage().AppScrollX()
+	if afterWheelLeft >= beforeWheelLeft {
+		t.Fatalf("expected negative vertical wheel to scroll app rail left: before=%v after=%v", beforeWheelLeft, afterWheelLeft)
+	}
+
+	tt.Wheel(200, y, 0, 120)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	afterWheelRight, _ := s.UsagePage().AppScrollX()
+	if afterWheelRight <= afterWheelLeft {
+		t.Fatalf("expected positive vertical wheel to scroll app rail right: before=%v after=%v", afterWheelLeft, afterWheelRight)
+	}
+
+	// Scroll back to the start with mouse wheel and select the "全部" app chip.
+	tt.Wheel(200, y, 0, -1000)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	allChip, ok = tt.AccessByRole(ui.RoleButton, "全部")
+	if !ok {
+		t.Fatal("expected '全部' app chip after scrolling back")
+	}
+	tt.ClickAt(allChip.Bounds.X+allChip.Bounds.W/2, allChip.Bounds.Y+allChip.Bounds.H/2)
+	tt.Frame()
+	if _, appType := s.UsagePage().CurrentFilter(); appType != "all" {
+		t.Fatalf("expected selected appType 'all', got %q", appType)
 	}
 }

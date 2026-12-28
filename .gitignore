@@ -1,5 +1,39 @@
+# MyGo & build outputs
 build/
+dist/
 .mygo/
+
+# Go binaries & test outputs
+/cc-switch-mobile
+*.exe
+*.test
+*.out
+*.prof
+coverage.html
+
+# Mobile & desktop packages / caches
 *.apk
 *.aab
-*.exe
+*.ipa
+*.dmg
+*.app/
+.gradle/
+.build/
+.swiftpm/
+local.properties
+
+# Signing keys & local secrets
+*.keystore
+*.jks
+keystore.properties
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.iml
+*.swp
+*~

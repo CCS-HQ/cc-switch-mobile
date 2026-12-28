@@ -104,6 +104,7 @@ type AuthSection struct {
 type AuthAccount struct {
 	ID             string     `json:"id"`
 	Login          string     `json:"login"`
+	AvatarURL      string     `json:"avatarUrl,omitempty"`
 	Badge          string     `json:"badge,omitempty"`
 	Domain         string     `json:"domain"`
 	IsDefault      bool       `json:"isDefault"`
@@ -148,6 +149,7 @@ type UsageOverview struct {
 	Currency      string             `json:"currency"`
 	ExchangeRates map[string]float64 `json:"exchangeRates,omitempty"`
 	Summary       UsageSummary       `json:"summary"`
+	VisibleApps   []string           `json:"visibleApps,omitempty"`
 	ByApp         []UsageSummaryApp  `json:"byApp"`
 	Trends        []DailyTrend       `json:"trends"`
 	Providers     []ProviderStat     `json:"providers"`
@@ -249,7 +251,7 @@ type AppSettings struct {
 func (s AppSettings) NormalizedWidget() WidgetSettings {
 	ws := s.Widget
 	switch ws.Range {
-	case RangeToday, Range24h, Range7d, Range30d:
+	case RangeToday, Range24h, Range7d, Range14d, Range30d, RangeAll:
 	default:
 		ws.Range = Range7d
 	}

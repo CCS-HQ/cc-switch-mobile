@@ -45,7 +45,8 @@ internal object WidgetNetwork {
             } else {
                 "http://$rawHost"
             }
-            val urlStr = "$baseUrl/api/v1/usage/overview?startTime=$startSec&endTime=$endSec$appParam"
+            val rangeParams = if (startSec > 0L) "startDate=$startSec&endDate=$endSec" else "endDate=$endSec"
+            val urlStr = "$baseUrl/api/v1/usage/overview?$rangeParams$appParam"
             val updated = fetchOnce(urlStr, current, rawHost)
             if (updated != null) {
                 WidgetStore.save(context, updated)
@@ -177,6 +178,7 @@ internal object WidgetNetwork {
                 cal.add(Calendar.DAY_OF_YEAR, -29)
                 cal.timeInMillis / 1000L
             }
+            "all" -> 0L
             else -> {
                 cal.add(Calendar.DAY_OF_YEAR, -6)
                 cal.timeInMillis / 1000L

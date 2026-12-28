@@ -38,22 +38,31 @@ func (p *Page) Overlay(c *ui.Context, run kit.Runner) {
 
 func (p *Page) widgetEntryCard(c *ui.Context) {
 	k := theme.Tokens(c)
-	kit.Card(c.Key("widget:entry")).Gap(10).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(theme.RadiusInner).Background(k.AccentSoft).Center().Shrink(0).Children(func() {
-					ui.Icon(c, kit.IconSVG("widget")).Size(18, 18).TextColor(k.AccentText)
-				})
-				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-					theme.Text(c, theme.TextBodyStrong, i18n.T("桌面小组件")).SingleLine()
-					theme.Text(c, theme.TextMini, i18n.T("在手机主屏实时查看 Token、费用与 7 日趋势。")).TextColor(k.Muted).SingleLine()
-				})
-			})
-			kit.SecondaryButton(c, i18n.T("配置与预览"), "", func() {
-				p.OpenWidgetStudio()
+	card := ui.ButtonBase(c.Key("widget:entry")).
+		Row().
+		AlignItems(ui.Center).
+		Justify(ui.SpaceBetween).
+		Gap(10).
+		Background(k.Card).
+		Radius(theme.RadiusCard).
+		Padding(14, theme.CardPad).
+		Cursor(ui.CursorPointer).
+		Label(i18n.T("配置与预览"))
+	theme.Elevate(c, card, theme.ElevCard)
+	theme.PressScale(card, card.Pressed(), 0.98)
+	card.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
+			kit.IconBox(c, "widget", 38, 19, theme.RadiusField, k.AccentSoft, k.AccentText)
+			ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+				theme.Text(c, theme.TextBodyStrong, i18n.T("桌面小组件")).SingleLine()
+				theme.Text(c, theme.TextMini, i18n.T("在手机主屏实时查看 Token、费用与 7 日趋势。")).TextColor(k.Muted).SingleLine()
 			})
 		})
+		ui.Icon(c, kit.IconSVG("chevron-right")).Size(18, 18).TextColor(k.Muted).Shrink(0)
 	})
+	if card.Clicked() {
+		p.OpenWidgetStudio()
+	}
 }
 
 func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
@@ -90,18 +99,25 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 			p.widgetKind = v
 		})
 
-		// Live home-screen preview stage
+		// Live home-screen preview stage with smooth switch transition
 		ui.Column(c.Key("widget:stage")).
 			Background(k.Track).
+			Border(1, k.Hair).
 			Radius(theme.RadiusCard).
 			Padding(16).
 			AlignItems(ui.Center).
 			Children(func() {
-				if p.widgetKind == "wide" {
-					renderWideWidgetPreview(c, conn, ov, ws)
-				} else {
-					renderCompactWidgetPreview(c, conn, ov, ws)
-				}
+				ui.Column(c.Key("wprev:" + p.widgetKind)).
+					AlignItems(ui.Center).
+					FillWidth().
+					Transition(theme.SubTabTransition()).
+					Children(func() {
+						if p.widgetKind == "wide" {
+							renderWideWidgetPreview(c, conn, ov, ws)
+						} else {
+							renderCompactWidgetPreview(c, conn, ov, ws)
+						}
+					})
 			})
 
 		// Time range selector
@@ -112,6 +128,7 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 				{Value: string(model.Range24h), Label: i18n.T("24h")},
 				{Value: string(model.Range7d), Label: i18n.T("7天")},
 				{Value: string(model.Range30d), Label: i18n.T("30天")},
+				{Value: string(model.RangeAll), Label: i18n.T("全部")},
 			}, func(v string) {
 				next := ws
 				next.Range = model.UsageRangePreset(v)
@@ -289,6 +306,9 @@ func renderWideWidgetPreview(c *ui.Context, conn model.ConnectionState, ov *mode
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(theme.RadiusFull).Background(dotCol).Shrink(0)
 				theme.Text(c, theme.TextCaption, host).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+				if ws.AppType != "" && ws.AppType != "all" {
+					kit.AppGlyph(c, ws.AppType, 13)
+				}
 				kit.Badge(c, pill, kit.BadgeAccent)
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
@@ -341,7 +361,12 @@ func renderWideWidgetPreview(c *ui.Context, conn model.ConnectionState, ov *mode
 					}
 					ui.Column(c).Gap(3).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
-							theme.Text(c, theme.TextMini, top.Model).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+							ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(1).MinWidth(0).Children(func() {
+								if modelIcon := kit.ResolveModelIcon(top.Model); modelIcon != "" {
+									kit.BrandIconBox(c, modelIcon, top.Model, 15, 4)
+								}
+								theme.Text(c, theme.TextMini, top.Model).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+							})
 							theme.Num(c, theme.TextMini, fmt.Sprintf("%.0f%%", share*100)).TextColor(k.Text).FontWeight(600).Shrink(0)
 						})
 						ui.Box(c).Height(5).Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -420,16 +445,22 @@ func drawMiniSparkline(c *ui.Context, ov *model.UsageOverview, costMode bool, ba
 		plotH := r.H - 4
 		for i, v := range vals {
 			bh := float32((v / maxVal) * float64(plotH))
-			col := barCol
+			x := r.X + float32(i)*slotW + (slotW-barW)/2
 			if v <= 0 {
 				bh = 2
-				col = k.Track
-			} else if bh < 4 {
-				bh = 4
+				y := baseY - bh
+				pt.Fill(ui.Rect{X: x, Y: y, W: barW, H: bh}, k.Track, barW/3)
+			} else {
+				if bh < 4 {
+					bh = 4
+				}
+				y := baseY - bh
+				barEnd := k.AccentEnd
+				if costMode {
+					barEnd = k.ChartAltEnd
+				}
+				pt.FillGradient(ui.Rect{X: x, Y: y, W: barW, H: bh}, theme.LinearGrad(barCol, barEnd, 180), barW/3)
 			}
-			x := r.X + float32(i)*slotW + (slotW-barW)/2
-			y := baseY - bh
-			pt.Fill(ui.Rect{X: x, Y: y, W: barW, H: bh}, col, barW/3)
 		}
 	})
 }
@@ -455,6 +486,8 @@ func rangeChipLabel(r model.UsageRangePreset) string {
 		return i18n.T("14天")
 	case model.Range30d:
 		return i18n.T("30天")
+	case model.RangeAll:
+		return i18n.T("全部")
 	default:
 		return i18n.T("7天")
 	}

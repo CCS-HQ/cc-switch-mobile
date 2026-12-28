@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -76,19 +77,19 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 	conn := p.api.Connection()
 	scanning := p.api.Scanning()
 
-	// Action bar
-	ui.Row(c).Gap(8).Wrap().Children(func() {
+	// 3-column quick-action tile grid
+	ui.Grid(c).ColumnTracks(ui.Fr(1), ui.Fr(1), ui.Fr(1)).GapX(8).Children(func() {
 		scanLabel := i18n.T("重新扫描")
 		if scanning {
 			scanLabel = i18n.T("扫描中…")
 		}
-		kit.SecondaryButton(c, scanLabel, "radar", func() {
+		p.actionTile(c, "scan", scanLabel, "radar", k.AccentSoft, k.AccentText, scanning, func() {
 			p.Scan(run)
 		})
-		kit.SecondaryButton(c, i18n.T("扫码配对"), "qr", func() {
+		p.actionTile(c, "qr", i18n.T("扫码配对"), "qr", k.ChartAltSoft, k.ChartAltText, false, func() {
 			p.openScanOrURI(run)
 		})
-		kit.SecondaryButton(c, i18n.T("手动添加"), "plus", func() {
+		p.actionTile(c, "manual", i18n.T("手动添加"), "plus", k.ChartCacheSoft, k.ChartCacheText, false, func() {
 			p.sheet = sheetManual
 			p.manualHost = ""
 			p.sheetErr = ""
@@ -97,7 +98,12 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 
 	// Paired devices section
 	ui.Column(c).Gap(8).Children(func() {
-		theme.Text(c, theme.TextSection, i18n.T("已配对设备")).Padding(0, 4)
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(2, 4, 0, 4).Children(func() {
+			theme.Text(c, theme.TextSection, i18n.T("已配对设备"))
+			if len(paired) > 0 {
+				theme.Num(c, theme.TextMini, fmt.Sprintf("%d", len(paired))).TextColor(k.Muted)
+			}
+		})
 		if len(paired) == 0 {
 			kit.Card(c).Children(func() {
 				theme.Text(c, theme.TextCaption, i18n.T("尚未配对桌面端")).TextColor(k.Muted)
@@ -112,9 +118,15 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 
 	// Discovered hosts section
 	ui.Column(c).Gap(8).Children(func() {
-		theme.Text(c, theme.TextSection, i18n.T("局域网发现")).Padding(0, 4)
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(2, 4, 0, 4).Children(func() {
+			theme.Text(c, theme.TextSection, i18n.T("局域网发现"))
+			if len(discovered) > 0 {
+				theme.Num(c, theme.TextMini, fmt.Sprintf("%d", len(discovered))).TextColor(k.Muted)
+			}
+		})
 		if len(discovered) == 0 {
-			kit.Card(c).AlignItems(ui.Center).Padding(24, 16).Gap(8).Children(func() {
+			kit.Card(c).AlignItems(ui.Center).Padding(26, 16).Gap(8).Children(func() {
+				kit.IconBox(c, "radar", 44, 22, theme.RadiusFull, k.Track, k.Muted)
 				theme.Text(c, theme.TextBodyStrong, i18n.T("未发现运行中的 CC Switch"))
 				theme.Text(c, theme.TextCaption, i18n.T("请确认手机与电脑在同一局域网，且电脑端已开启「连接手机端」。")).
 					TextColor(k.Muted).TextAlign(ui.Center)
@@ -125,6 +137,35 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 			}
 		}
 	})
+}
+
+func (p *Page) actionTile(c *ui.Context, key, label, icon string, soft, fg ui.Color, spinning bool, onClick func()) {
+	k := theme.Tokens(c)
+	tile := ui.ButtonBase(c.Key("act:"+key)).
+		Column().
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Gap(8).
+		Padding(12, 6).
+		Radius(theme.RadiusCard).
+		Background(k.Card).
+		Cursor(ui.CursorPointer).
+		Label(label)
+	theme.Elevate(c, tile, theme.ElevCard)
+	if spinning {
+		tile.Border(1.5, k.Accent)
+	}
+	theme.PressScale(tile, tile.Pressed(), 0.96)
+	tile.Children(func() {
+		iconBox := kit.IconBox(c.Key("acticon:"+key), icon, 36, 18, theme.RadiusFull, soft, fg)
+		if spinning {
+			iconBox.Rotate(iconBox.Loop("scan", 1400*time.Millisecond, ui.Linear) * 360)
+		}
+		theme.Text(c, theme.TextCaption, label).TextColor(k.Text).FontWeight(500).SingleLine()
+	})
+	if tile.Clicked() && onClick != nil {
+		onClick()
+	}
 }
 
 // Overlay renders active bottom sheets above the tab bar.
@@ -143,12 +184,19 @@ func (p *Page) Overlay(c *ui.Context, run kit.Runner) {
 
 func (p *Page) pairedCard(c *ui.Context, h model.PairedHost, active bool, conn model.ConnectionState, run kit.Runner) {
 	k := theme.Tokens(c)
-	kit.Card(c.Key("paired:" + h.DeviceID)).Gap(10).Children(func() {
+	card := kit.Card(c.Key("paired:" + h.DeviceID)).Gap(10)
+	iconBg, iconFg := k.Track, k.Nav
+	if active && conn.Status == "online" {
+		card.Border(1.5, k.Ok)
+		iconBg, iconFg = k.OkSoft, k.OkText
+	} else if active && conn.Status == "offline" {
+		card.Border(1.5, k.Warn)
+		iconBg, iconFg = k.WarnSoft, k.WarnText
+	}
+	card.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(theme.RadiusInner).Background(k.Track).Center().Shrink(0).Children(func() {
-					ui.Icon(c, kit.IconSVG("laptop")).Size(18, 18).TextColor(k.Nav)
-				})
+				kit.IconBox(c, "laptop", 38, 19, theme.RadiusField, iconBg, iconFg)
 				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 					theme.Text(c, theme.TextBodyStrong, h.DeviceName).SingleLine()
 					theme.Num(c, theme.TextMini, fmt.Sprintf("%s · %s", h.Host, strings.ToUpper(h.Platform))).TextColor(k.Muted).SingleLine()
@@ -160,16 +208,21 @@ func (p *Page) pairedCard(c *ui.Context, h model.PairedHost, active bool, conn m
 				kit.Badge(c, i18n.T("离线快照"), kit.BadgeWarn)
 			}
 		})
+		ui.Box(c).Height(1).Background(k.Hair)
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			theme.Num(c, theme.TextMini, kit.FormatRelativeMs(h.LastSeenAt)).TextColor(k.Muted)
-			ui.Row(c).Gap(8).Children(func() {
+			meta := kit.FormatRelativeMs(h.LastSeenAt)
+			if active && conn.Status == "online" && conn.LatencyMs > 0 {
+				meta = fmt.Sprintf("%s · %dms", meta, conn.LatencyMs)
+			}
+			theme.Num(c, theme.TextMini, meta).TextColor(k.Muted)
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				if !active || conn.Status != "online" {
 					id := h.DeviceID
 					kit.SecondaryButton(c, i18n.T("连接"), "", func() {
 						run(func() error {
 							return p.api.ConnectHost(context.Background(), id)
 						}, nil)
-					})
+					}).Height(36)
 				}
 				id, name := h.DeviceID, h.DeviceName
 				kit.IconButton(c, "trash", i18n.T("取消配对"), func() {
@@ -184,33 +237,33 @@ func (p *Page) pairedCard(c *ui.Context, h model.PairedHost, active bool, conn m
 
 func (p *Page) discoveredCard(c *ui.Context, d model.DiscoveredHost) {
 	k := theme.Tokens(c)
-	kit.Card(c.Key("disc:" + d.DeviceID)).Gap(10).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+	kit.Card(c.Key("disc:" + d.DeviceID)).Padding(12, theme.CardPad).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(theme.RadiusInner).Background(k.AccentSoft).Center().Shrink(0).Children(func() {
-					ui.Icon(c, kit.IconSVG("laptop")).Size(18, 18).TextColor(k.AccentText)
-				})
-				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-					theme.Text(c, theme.TextBodyStrong, d.DeviceName).SingleLine()
+				kit.IconBox(c, "laptop", 36, 18, theme.RadiusField, k.AccentSoft, k.AccentText)
+				ui.Column(c).Gap(3).Shrink(1).MinWidth(0).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						theme.Text(c, theme.TextBodyStrong, d.DeviceName).SingleLine().Shrink(1).MinWidth(0)
+						if !d.Paired {
+							if d.PairingOpen {
+								kit.Badge(c, i18n.T("可配对"), kit.BadgeAccent)
+							} else {
+								kit.Badge(c, i18n.T("需在桌面打开配对码"), kit.BadgeNeutral)
+							}
+						}
+					})
 					theme.Num(c, theme.TextMini, fmt.Sprintf("%s · %dms · v%s", d.Host, d.LatencyMs, d.AppVersion)).TextColor(k.Muted).SingleLine()
 				})
 			})
 			if d.Paired {
 				kit.Badge(c, i18n.T("已配对"), kit.BadgeOk)
-			} else if d.PairingOpen {
-				kit.Badge(c, i18n.T("可配对"), kit.BadgeAccent)
 			} else {
-				kit.Badge(c, i18n.T("需在桌面打开配对码"), kit.BadgeNeutral)
-			}
-		})
-		if !d.Paired {
-			ui.Row(c).Justify(ui.End).Children(func() {
 				name, host := d.DeviceName, d.Host
 				kit.PrimaryButton(c, i18n.T("配对"), func() {
 					p.OpenPINFor(name, []string{host})
-				})
-			})
-		}
+				}).Height(38).Padding(0, 16).Shrink(0)
+			}
+		})
 	})
 }
 
@@ -329,19 +382,29 @@ func (p *Page) pinSheet(c *ui.Context, run kit.Runner) {
 		}
 
 		var submitted bool
-		slots := ui.Box(c.Key("pin:slots")).Height(54)
+		slots := ui.Box(c.Key("pin:slots")).Height(56)
 		slots.Children(func() {
 			ui.Row(c).Fill().Gap(8).Justify(ui.SpaceBetween).Children(func() {
 				for i := 0; i < 6; i++ {
 					ch := ""
-					if i < len(digits) {
+					filled := i < len(digits)
+					if filled {
 						ch = string(digits[i])
 					}
-					box := ui.Box(c).Grow(1).Basis(0).Height(54).Radius(theme.RadiusInner).Center()
-					if i == activeIdx {
+					box := ui.Box(c.Key(fmt.Sprintf("pin:box:%d", i))).
+						Grow(1).
+						Basis(0).
+						Height(56).
+						Radius(theme.RadiusInner).
+						Center()
+					switch {
+					case i == activeIdx:
 						box.Background(k.Card).Border(2, k.Accent)
-					} else {
-						box.Background(k.Track).Border(1, k.Line)
+						theme.FocusGlow(c, box)
+					case filled:
+						box.Background(k.Card).Border(1, k.Line)
+					default:
+						box.Background(k.Track).Border(1, k.Hair)
 					}
 					box.Children(func() {
 						theme.Num(c, theme.TextHeroNum, ch).TextColor(k.Text)
@@ -375,7 +438,9 @@ func (p *Page) pinSheet(c *ui.Context, run kit.Runner) {
 		}
 
 		if p.sheetErr != "" {
-			theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			})
 		}
 
 		ui.Row(c).Gap(8).Children(func() {
@@ -395,7 +460,9 @@ func (p *Page) uriSheet(c *ui.Context, run kit.Runner) {
 			}
 		})
 		if p.sheetErr != "" {
-			theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			})
 		}
 		kit.PrimaryButton(c, i18n.T("确认配对"), func() {
 			p.pairURI(strings.TrimSpace(p.uriText), run)
@@ -411,7 +478,9 @@ func (p *Page) manualSheet(c *ui.Context, _ kit.Runner) {
 		theme.Text(c, theme.TextCaption, i18n.T("输入电脑的局域网 IP 和端口（默认 15722）。")).TextColor(k.Muted)
 		ui.TextInput(c.Key("manual:host"), &p.manualHost).Placeholder("192.168.1.42:15722").Height(theme.ControlHigh)
 		if p.sheetErr != "" {
-			theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			ui.Box(c).Background(k.BadSoft).Radius(theme.RadiusSm).Padding(7, 10).Children(func() {
+				theme.Text(c, theme.TextCaption, p.sheetErr).TextColor(k.BadText)
+			})
 		}
 		kit.PrimaryButton(c, i18n.T("连接并配对"), func() {
 			inv, err := discovery.ParsePairingURI(p.manualHost)

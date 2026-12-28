@@ -54,6 +54,10 @@ func TestContrast(t *testing.T) {
 			{"BadText/Card", k.BadText, k.Card, 4.5},
 			{"BadText/BadSoft", k.BadText, k.BadSoft, 4.5},
 			{"OnToast/Toast", k.OnToast, k.Toast, 4.5},
+			{"ChartAltText/Card", k.ChartAltText, k.Card, 4.5},
+			{"ChartAltText/ChartAltSoft", k.ChartAltText, k.ChartAltSoft, 4.5},
+			{"ChartCacheText/Card", k.ChartCacheText, k.Card, 4.5},
+			{"ChartCacheText/ChartCacheSoft", k.ChartCacheText, k.ChartCacheSoft, 4.5},
 		}
 		for _, p := range pairs {
 			ratio := contrastRatio(p.fg, p.bg)

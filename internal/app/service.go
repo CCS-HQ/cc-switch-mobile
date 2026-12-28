@@ -42,8 +42,14 @@ type Service struct {
 	conn          model.ConnectionState
 	discovered    []model.DiscoveredHost
 	scanning      bool
-	usageCache    map[usageFilter]*model.UsageOverview
-	selectedRange model.UsageRangePreset
+	usageCache     map[usageFilter]*model.UsageOverview
+	avatarDir      string
+	avatarMem      map[string][]byte
+	avatarDiskMiss map[string]bool
+	avatarInflight map[string]bool
+	avatarFailed   map[string]time.Time
+	avatarSem      chan struct{}
+	selectedRange  model.UsageRangePreset
 	selectedApp   string
 	background    bool
 	session       context.Context
@@ -79,10 +85,16 @@ func NewService(opts Options) *Service {
 		dir = DefaultDataDir()
 	}
 	s := &Service{
-		statePath:     filepath.Join(dir, "state.json"),
-		tokens:        make(map[string]string),
-		usageCache:    map[usageFilter]*model.UsageOverview{},
-		selectedRange: model.Range7d,
+		statePath:      filepath.Join(dir, "state.json"),
+		avatarDir:      filepath.Join(dir, "avatars"),
+		tokens:         make(map[string]string),
+		usageCache:     map[usageFilter]*model.UsageOverview{},
+		avatarMem:      map[string][]byte{},
+		avatarDiskMiss: map[string]bool{},
+		avatarInflight: map[string]bool{},
+		avatarFailed:   map[string]time.Time{},
+		avatarSem:      make(chan struct{}, 4),
+		selectedRange:  model.Range7d,
 		selectedApp:   "all",
 		subs:          map[int]func(Topic){},
 		secretGet:     opts.SecretGet,
@@ -778,6 +790,7 @@ func (s *Service) UnpairHost(deviceID string) error {
 		return err
 	}
 	delete(s.tokens, deviceID)
+	s.purgeDeviceAvatarsLocked(deviceID)
 	maps.DeleteFunc(s.usageCache, func(key usageFilter, _ *model.UsageOverview) bool { return key.deviceID == deviceID })
 	if strings.HasPrefix(s.state.WidgetUsageKey, deviceID+"|") {
 		s.state.WidgetUsage = nil
@@ -825,7 +838,9 @@ func (s *Service) activeClientLocked() (string, *client.Client, error) {
 
 func (s *Service) fetchAuth(session context.Context, deviceID string, c *client.Client) {
 	if ov, err := c.GetAuthOverview(session); err == nil {
-		_ = s.storeAuth(session, deviceID, ov)
+		if err := s.storeAuth(session, deviceID, ov); err == nil {
+			s.prefetchAvatars(session, deviceID, c, ov)
+		}
 	}
 }
 
@@ -841,7 +856,11 @@ func (s *Service) RefreshAuth(ctx context.Context, target, accountID string) err
 	if err != nil {
 		return err
 	}
-	return s.storeAuth(session, deviceID, ov)
+	if err := s.storeAuth(session, deviceID, ov); err != nil {
+		return err
+	}
+	s.prefetchAvatars(session, deviceID, c, ov)
+	return nil
 }
 
 func (s *Service) storeAuth(session context.Context, deviceID string, ov model.AuthOverview) error {

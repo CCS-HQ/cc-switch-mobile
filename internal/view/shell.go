@@ -34,10 +34,12 @@ type Shell struct {
 	api         app.API
 	win         *mygo.Window
 	tab         Tab
+	tabDir      float32
 	quotasPage  *quotas.Page
 	usagePage   *usage.Page
 	devicesPage *devices.Page
 	scrolls     map[Tab]*ui.ScrollState
+	refreshes   map[Tab]*ui.RefreshState
 	showHosts   bool
 	unsub       func()
 
@@ -53,9 +55,11 @@ type Shell struct {
 
 func New(api app.API) *Shell {
 	s := &Shell{
-		api:     api,
-		tab:     TabQuotas,
-		scrolls: map[Tab]*ui.ScrollState{},
+		api:       api,
+		tab:       TabQuotas,
+		tabDir:    1,
+		scrolls:   map[Tab]*ui.ScrollState{},
+		refreshes: map[Tab]*ui.RefreshState{},
 	}
 	s.quotasPage = quotas.New(api, func() { s.setTab(TabDevices) }, s.ShowToast)
 	s.usagePage = usage.New(api, func() { s.setTab(TabDevices) }, s.ShowToast)
@@ -87,13 +91,24 @@ func (s *Shell) Close() {
 	}
 }
 
+func (s *Shell) switchTab(next Tab) {
+	if next != s.tab {
+		if next > s.tab {
+			s.tabDir = 1
+		} else {
+			s.tabDir = -1
+		}
+		s.tab = next
+	}
+}
+
 func (s *Shell) SetTab(t Tab) {
-	s.tab = t
+	s.switchTab(t)
 	s.Redraw()
 }
 
 func (s *Shell) setTab(t Tab) {
-	s.tab = t
+	s.switchTab(t)
 	if t == TabDevices && !s.api.Scanning() && len(s.api.DiscoveredHosts()) == 0 {
 		s.devicesPage.Scan(s.run)
 	}
@@ -130,13 +145,13 @@ func (s *Shell) OpenPairingLink(raw string) {
 		inv, paired, err = s.api.HandlePairingURI(context.Background(), raw)
 		return err
 	}, func(err error) {
-		s.tab = TabDevices
+		s.switchTab(TabDevices)
 		switch {
 		case err != nil:
 			s.ShowToast(err.Error(), true)
 		case paired:
 			s.ShowToast(i18n.T("配对成功"), false)
-			s.tab = TabQuotas
+			s.switchTab(TabQuotas)
 		default:
 			s.devicesPage.OpenPINFor(inv.DeviceName, inv.Hosts)
 		}
@@ -184,6 +199,52 @@ func (s *Shell) run(work func() error, done func(error)) {
 	}()
 }
 
+func (s *Shell) scrollState(t Tab) *ui.ScrollState {
+	st := s.scrolls[t]
+	if st == nil {
+		st = &ui.ScrollState{}
+		s.scrolls[t] = st
+	}
+	return st
+}
+
+func (s *Shell) refreshState(t Tab) *ui.RefreshState {
+	rs := s.refreshes[t]
+	if rs == nil {
+		rs = &ui.RefreshState{}
+		s.refreshes[t] = rs
+	}
+	return rs
+}
+
+func (s *Shell) triggerTabRefresh(t Tab, rs *ui.RefreshState) {
+	done := func(err error) {
+		rs.Refreshing = false
+		if err != nil && !errors.Is(err, context.Canceled) {
+			s.ShowToast(err.Error(), true)
+		} else if t == TabQuotas {
+			s.ShowToast(i18n.T("已刷新额度"), false)
+		}
+	}
+	switch t {
+	case TabQuotas:
+		s.run(func() error { return s.api.RefreshAuth(context.Background(), "", "") }, done)
+	case TabUsage:
+		rng, appType := s.usagePage.CurrentFilter()
+		s.run(func() error {
+			if appType != "all" {
+				_ = s.api.LoadUsage(context.Background(), rng, "all")
+			}
+			return s.api.LoadUsage(context.Background(), rng, appType)
+		}, done)
+	case TabDevices:
+		s.run(func() error {
+			_, err := s.api.ScanLAN(context.Background())
+			return err
+		}, done)
+	}
+}
+
 func (s *Shell) View(c *ui.Context) {
 	// Apply completions before rendering, including links opened before Attach.
 	s.mu.Lock()
@@ -210,21 +271,32 @@ func (s *Shell) View(c *ui.Context) {
 		Padding(top, right, 0, left)
 
 	root.Children(func() {
-		// Top safe-area header
-		s.header(c)
+		st := s.scrollState(s.tab)
+		rs := s.refreshState(s.tab)
 
-		// Scrollable portrait content
-		st := s.scrolls[s.tab]
-		if st == nil {
-			st = &ui.ScrollState{}
-			s.scrolls[s.tab] = st
-		}
-		ui.Scroll(c.Key("scroll:" + tabName(s.tab))).TrackScroll(st).
+		// Top safe-area header with scroll-aware bottom divider
+		s.header(c, st.Y > 2)
+
+		// Direction-aware sliding portrait content stage with pull-to-refresh
+		stage := ui.Box(c.Key("stage")).
 			Grow(1).
 			MinHeight(0).
-			Children(func() {
-				ui.Column(c).Padding(4, theme.PagePad, 24, theme.PagePad).Gap(theme.CardGap).Children(func() {
-					switch s.tab {
+			Clip().
+			ChildExit(ui.Motion{X: -20 * s.tabDir, Opacity: 0})
+		stage.Children(func() {
+			activeTab := s.tab
+			scroll := ui.Scroll(c.Key("scroll:" + tabName(activeTab))).
+				TrackScroll(st).
+				Absolute().
+				Fill().
+				Scrollbars(false).
+				Transition(theme.PageStageTransition(s.tabDir))
+			if scroll.PullToRefresh(rs) {
+				s.triggerTabRefresh(activeTab, rs)
+			}
+			scroll.Children(func() {
+				ui.Column(c).Padding(6, theme.PagePad, 24, theme.PagePad).Gap(theme.CardGap).Children(func() {
+					switch activeTab {
 					case TabQuotas:
 						s.quotasPage.View(c, s.run)
 					case TabUsage:
@@ -234,8 +306,9 @@ func (s *Shell) View(c *ui.Context) {
 					}
 				})
 			})
+		})
 
-		// Bottom 3-tab navigation bar
+		// Bottom 3-tab navigation bar with centered sliding capsule indicator
 		s.bottomBar(c, bottom)
 
 		// Overlays
@@ -248,7 +321,8 @@ func (s *Shell) View(c *ui.Context) {
 	})
 }
 
-func (s *Shell) header(c *ui.Context) {
+func (s *Shell) header(c *ui.Context, scrolled bool) {
+	k := theme.Tokens(c)
 	title := i18n.T("额度")
 	switch s.tab {
 	case TabUsage:
@@ -257,67 +331,81 @@ func (s *Shell) header(c *ui.Context) {
 		title = i18n.T("设备")
 	}
 
-	ui.Row(c.Key("topbar")).
+	bar := ui.Row(c.Key("topbar")).
 		Padding(10, theme.PagePad, 8, theme.PagePad).
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Gap(8).
-		Shrink(0).
-		Children(func() {
-			theme.Text(c, theme.TextTitle, title).SingleLine().Role(ui.RoleHeading).Level(1)
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-				kit.HostPill(c, s.api.Connection(), func() {
-					if len(s.api.PairedHosts()) > 0 {
-						s.showHosts = true
-					} else {
-						s.setTab(TabDevices)
-					}
-				})
-				switch s.tab {
-				case TabQuotas:
-					kit.IconButton(c, "refresh", i18n.T("刷新"), func() {
-						s.quotasPage.RefreshAll(s.run)
-					})
-				case TabUsage:
-					kit.IconButton(c, "widget", i18n.T("桌面小组件"), func() {
-						s.usagePage.OpenWidgetStudio()
-					})
-					kit.IconButton(c, "refresh", i18n.T("刷新"), func() {
-						s.usagePage.Reload(s.run)
-					})
-				case TabDevices:
-					icon := "moon"
-					if theme.Tokens(c).Dark {
-						icon = "sun"
-					}
-					kit.IconButton(c, icon, i18n.T("外观"), func() {
-						next := !theme.Tokens(c).Dark
-						st := s.api.Settings()
-						if next {
-							st.Appearance = "dark"
-						} else {
-							st.Appearance = "light"
-						}
-						if err := s.api.SaveSettings(st); err != nil {
-							s.ShowToast(err.Error(), true)
-							return
-						}
-						s.forceDark = &next
-					})
+		Shrink(0)
+	if scrolled {
+		bar.InsetShadow(0, -1, 0, 0, k.Hair)
+	}
+	bar.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
+			ui.Box(c).
+				Size(8, 8).
+				Radius(theme.RadiusFull).
+				LinearGradient(theme.LinearGrad(k.Accent, k.AccentEnd, 135)).
+				Shrink(0)
+			theme.Text(c, theme.TextTitle, title).
+				SingleLine().
+				Role(ui.RoleHeading).
+				Level(1).
+				ContentTransition(ui.ContentTransition{Animation: &theme.FastColor})
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+			kit.HostPill(c, s.api.Connection(), func() {
+				if len(s.api.PairedHosts()) > 0 {
+					s.showHosts = true
+				} else {
+					s.setTab(TabDevices)
 				}
 			})
+			switch s.tab {
+			case TabQuotas:
+				kit.SurfaceIconButton(c, "refresh", i18n.T("刷新"), func() {
+					s.quotasPage.RefreshAll(s.run)
+				})
+			case TabUsage:
+				kit.SurfaceIconButton(c, "widget", i18n.T("桌面小组件"), func() {
+					s.usagePage.OpenWidgetStudio()
+				})
+				kit.SurfaceIconButton(c, "refresh", i18n.T("刷新"), func() {
+					s.usagePage.Reload(s.run)
+				})
+			case TabDevices:
+				icon := "moon"
+				if k.Dark {
+					icon = "sun"
+				}
+				kit.SurfaceIconButton(c, icon, i18n.T("外观"), func() {
+					next := !k.Dark
+					st := s.api.Settings()
+					if next {
+						st.Appearance = "dark"
+					} else {
+						st.Appearance = "light"
+					}
+					if err := s.api.SaveSettings(st); err != nil {
+						s.ShowToast(err.Error(), true)
+						return
+					}
+					s.forceDark = &next
+				})
+			}
 		})
+	})
 }
 
 func (s *Shell) bottomBar(c *ui.Context, safeBottom float32) {
 	k := theme.Tokens(c)
 	bar := ui.Row(c.Key("tabbar")).
 		Background(k.Card).
-		InsetShadow(0, 1, 0, 0, k.Hair).
-		Padding(6, 12, 8+safeBottom, 12).
+		Padding(8, 12, 8+safeBottom, 12).
 		AlignItems(ui.Center).
 		Shrink(0).
 		Role(ui.RoleTabList)
+	theme.ElevateBottomBar(c, bar)
 	bar.Children(func() {
 		items := []struct {
 			tab   Tab
@@ -331,14 +419,17 @@ func (s *Shell) bottomBar(c *ui.Context, safeBottom float32) {
 		for _, it := range items {
 			active := s.tab == it.tab
 			fg := k.Muted
+			weight := 500
+			target := float32(0)
 			if active {
 				fg = k.AccentText
+				weight = 600
+				target = 1
 			}
 			btn := ui.ButtonBase(c.Key("tab:" + it.icon)).
 				Grow(1).
 				Basis(0).
-				Height(50).
-				Radius(theme.RadiusInner).
+				Height(52).
 				Column().
 				AlignItems(ui.Center).
 				Justify(ui.Center).
@@ -346,12 +437,29 @@ func (s *Shell) bottomBar(c *ui.Context, safeBottom float32) {
 				Cursor(ui.CursorPointer).
 				Role(ui.RoleTab).
 				Label(it.label)
-			if active {
-				btn.Background(k.AccentSoft)
-			}
+			actAnim := btn.AnimateTo("tab-act", target, theme.SpringSnappy)
+			pressed := btn.Pressed()
+			theme.PressScale(btn, pressed, 0.94)
 			btn.Children(func() {
-				ui.Icon(c, kit.IconSVG(it.icon)).Size(theme.BarIconSize, theme.BarIconSize).TextColor(fg)
-				theme.Text(c, theme.TextTabBar, it.label).TextColor(fg).SingleLine()
+				// Centered 56x28 capsule indicator drawn behind the active icon.
+				pillWrap := ui.Box(c).Size(56, 28).Center()
+				if actAnim > 0.01 {
+					a := actAnim
+					if a > 1 {
+						a = 1
+					}
+					pillWrap.Draw(func(pt *ui.Painter, r ui.Rect) {
+						w := r.W * (0.72 + 0.28*a)
+						x := r.X + (r.W-w)/2
+						col := k.AccentSoft
+						col.A = uint8(float32(col.A) * a)
+						pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, col, r.H/2)
+					})
+				}
+				pillWrap.Children(func() {
+					ui.Icon(c, kit.IconSVG(it.icon)).Size(theme.BarIconSize, theme.BarIconSize).TextColor(fg)
+				})
+				theme.Text(c, theme.TextTabBar, it.label).TextColor(fg).FontWeight(weight).SingleLine()
 			})
 			if btn.Clicked() {
 				s.setTab(it.tab)
@@ -368,23 +476,35 @@ func (s *Shell) hostSwitcherSheet(c *ui.Context) {
 	}, func() {
 		for _, h := range s.api.PairedHosts() {
 			active := h.DeviceID == conn.DeviceID
+			bg := k.Track
+			border := k.Hair
+			if active {
+				bg = k.AccentSoft
+				border = k.Accent
+			}
 			row := ui.ButtonBase(c.Key("sw:" + h.DeviceID)).
 				Row().
 				AlignItems(ui.Center).
 				Justify(ui.SpaceBetween).
 				Padding(12).
 				Radius(theme.RadiusInner).
-				Background(k.Track).
+				Background(bg).
+				Border(1, border).
 				Cursor(ui.CursorPointer).
 				Label(h.DeviceName)
-			if active {
-				row.Background(k.AccentSoft)
-			}
+			theme.PressScale(row, row.Pressed(), 0.98)
 			id := h.DeviceID
 			row.Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					theme.Text(c, theme.TextBodyStrong, h.DeviceName)
-					theme.Num(c, theme.TextMini, h.Host).TextColor(k.Muted)
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
+					iconBg, iconFg := k.Card, k.Nav
+					if active {
+						iconBg, iconFg = k.Card, k.AccentText
+					}
+					kit.IconBox(c, "laptop", 34, 17, theme.RadiusField, iconBg, iconFg)
+					ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+						theme.Text(c, theme.TextBodyStrong, h.DeviceName).SingleLine()
+						theme.Num(c, theme.TextMini, h.Host).TextColor(k.Muted).SingleLine()
+					})
 				})
 				if active {
 					kit.Badge(c, i18n.T("当前连接"), kit.BadgeOk)
@@ -399,7 +519,7 @@ func (s *Shell) hostSwitcherSheet(c *ui.Context) {
 		}
 		kit.SecondaryButton(c, i18n.T("重新扫描"), "radar", func() {
 			s.showHosts = false
-			s.tab = TabDevices
+			s.switchTab(TabDevices)
 			s.devicesPage.Scan(s.run)
 		})
 	})
@@ -413,9 +533,9 @@ func (s *Shell) toastOverlay(c *ui.Context, safeBottom float32) {
 		return
 	}
 	k := theme.Tokens(c)
-	bg, fg := k.Toast, k.OnToast
+	bg, fg, icon := k.Toast, k.OnToast, "check"
 	if isErr {
-		bg, fg = k.Bad, k.OnAccent
+		bg, fg, icon = k.Bad, k.OnAccent, "alert"
 	}
 	ui.Row(c.Key("toast")).
 		Absolute().
@@ -423,13 +543,18 @@ func (s *Shell) toastOverlay(c *ui.Context, safeBottom float32) {
 		Right(theme.PagePad).
 		Bottom(theme.BottomBarH + safeBottom + 16).
 		Justify(ui.Center).
+		IgnoreInput(true).
 		Children(func() {
-			box := ui.Box(c).
+			box := ui.Row(c.Key("toast:pill")).
 				Background(bg).
 				Radius(theme.RadiusFull).
-				Padding(10, 18)
+				Padding(9, 16).
+				AlignItems(ui.Center).
+				Gap(7).
+				Transition(theme.ToastTransition())
 			theme.Elevate(c, box, theme.ElevPopup)
 			box.Children(func() {
+				ui.Icon(c, kit.IconSVG(icon)).Size(14, 14).TextColor(fg)
 				theme.Text(c, theme.TextCaption, msg).TextColor(fg).FontWeight(500).SingleLine()
 			})
 		})

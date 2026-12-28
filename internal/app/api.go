@@ -24,6 +24,7 @@ type API interface {
 	DiscoveredHosts() []model.DiscoveredHost
 	Scanning() bool
 	AuthOverview() *model.AuthOverview
+	AccountAvatar(target, accountID, avatarURL string) []byte
 	UsageOverview(rng model.UsageRangePreset, appType string) *model.UsageOverview
 	Settings() model.AppSettings
 

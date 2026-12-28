@@ -1,7 +1,12 @@
 package client
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"ccswitch-mobile/internal/model"
@@ -74,6 +79,15 @@ func TestRustWireCompatibility(t *testing.T) {
 						"warn": false,
 						"exhausted": false
 					}]
+				}, {
+					"id": "gh-42",
+					"login": "octocat",
+					"avatarUrl": "https://avatars.githubusercontent.com/u/42?v=4",
+					"domain": "github.com",
+					"isDefault": true,
+					"requiresReauth": false,
+					"quotaStatus": "idle",
+					"rows": []
 				}]
 			}]
 		}`
@@ -81,8 +95,14 @@ func TestRustWireCompatibility(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &out); err != nil {
 			t.Fatal(err)
 		}
-		if len(out.Sections) != 1 || len(out.Sections[0].Accounts) != 1 {
+		if len(out.Sections) != 1 || len(out.Sections[0].Accounts) != 2 {
 			t.Fatalf("unexpected auth overview: %+v", out)
+		}
+		if out.Sections[0].Accounts[0].AvatarURL != "" {
+			t.Fatalf("expected omitted avatarUrl to unmarshal empty, got %q", out.Sections[0].Accounts[0].AvatarURL)
+		}
+		if got := out.Sections[0].Accounts[1].AvatarURL; got != "https://avatars.githubusercontent.com/u/42?v=4" {
+			t.Fatalf("unexpected avatarUrl: %q", got)
 		}
 		row := out.Sections[0].Accounts[0].Rows[0]
 		if row.LeftPercent == nil || *row.LeftPercent != 64.0 || row.WindowSeconds != 18000 {
@@ -106,6 +126,7 @@ func TestRustWireCompatibility(t *testing.T) {
 				"realTotalTokens": 34480000,
 				"cacheHitRate": 0.843
 			},
+			"visibleApps": ["claude", "codex", "gemini", "agy"],
 			"byApp": [{"appType": "claude", "summary": {"totalRequests": 800, "totalCost": "12.000000", "totalInputTokens": 0, "totalOutputTokens": 0, "totalCacheCreationTokens": 0, "totalCacheReadTokens": 0, "successRate": 99.5, "realTotalTokens": 20000000, "cacheHitRate": 0.85}}],
 			"trends": [{"date": "2026-12-27", "requestCount": 142, "totalCost": "2.350000", "totalTokens": 4822000, "totalInputTokens": 510000, "totalOutputTokens": 92000, "totalCacheCreationTokens": 120000, "totalCacheReadTokens": 4100000}],
 			"providers": [{"providerId": "p1", "appType": "claude", "providerName": "Official", "requestCount": 800, "totalTokens": 20000000, "totalCost": "12.000000", "successRate": 99.5, "avgLatencyMs": 1200, "cacheReadTokens": 0, "cacheableInputTokens": 0}],
@@ -119,6 +140,9 @@ func TestRustWireCompatibility(t *testing.T) {
 		if out.Summary.TotalRequests != 1240 || len(out.Trends) != 1 || len(out.RecentLogs) != 1 {
 			t.Fatalf("unexpected usage overview: %+v", out)
 		}
+		if len(out.VisibleApps) != 4 || out.VisibleApps[0] != "claude" {
+			t.Fatalf("unexpected visibleApps: %+v", out.VisibleApps)
+		}
 	})
 
 	t.Run("PushEvent", func(t *testing.T) {
@@ -131,4 +155,45 @@ func TestRustWireCompatibility(t *testing.T) {
 			t.Fatalf("unexpected event: %+v", out)
 		}
 	})
+}
+
+func TestClientGetAccountAvatar(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c\x44\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82")
+	var gotTarget, gotAccountID, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/auth/avatar" {
+			http.NotFound(w, r)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		if gotAuth == "Bearer revoked" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		gotTarget = r.URL.Query().Get("target")
+		gotAccountID = r.URL.Query().Get("accountId")
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "secret-token")
+	got, err := c.GetAccountAvatar(context.Background(), "codex_oauth", "email:alice@example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !bytes.Equal(got, pngBytes) {
+		t.Fatalf("avatar bytes mismatch: got %d want %d", len(got), len(pngBytes))
+	}
+	if gotTarget != "codex_oauth" || gotAccountID != "email:alice@example.com" {
+		t.Fatalf("unexpected query params: target=%q accountId=%q", gotTarget, gotAccountID)
+	}
+	if gotAuth != "Bearer secret-token" {
+		t.Fatalf("unexpected auth header: %q", gotAuth)
+	}
+
+	unauth := New(srv.URL, "revoked")
+	if _, err := unauth.GetAccountAvatar(context.Background(), "codex_oauth", "acc-1"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized, got %v", err)
+	}
 }

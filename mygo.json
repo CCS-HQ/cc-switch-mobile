@@ -1,7 +1,7 @@
 {
   "name": "CC Switch Mobile",
   "identifier": "com.ccswitch.mobile",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "urlSchemes": ["ccswitch-mobile"],
   "out": "build",
   "resourcesExclude": ["icon*.png"],
@@ -19,7 +19,7 @@
       "foreground": "resources/icon-foreground.png",
       "background": "#FFFFFF"
     },
-    "splash": "#F6F5F2",
+    "splash": "#F7F6F3",
     "permissions": [
       "INTERNET",
       "ACCESS_NETWORK_STATE",
