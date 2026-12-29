@@ -378,7 +378,7 @@ func AppGlyph(c *ui.Context, appType string, size float32) ui.Element {
 	k := theme.Tokens(c)
 	lower := strings.ToLower(strings.TrimSpace(appType))
 	if lower == "" || lower == "all" {
-		return ui.Icon(c, IconSVG("widget")).Size(size, size).Shrink(0)
+		return ui.Icon(c, IconSVG("apps")).Size(size, size).Shrink(0)
 	}
 	iconKey := ResolveAppIcon(lower)
 	spec, ok := lookupBrand(iconKey)

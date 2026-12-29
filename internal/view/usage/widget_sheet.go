@@ -16,9 +16,14 @@ import (
 // OpenWidgetStudio opens the Home Screen Widget preview and configuration sheet.
 func (p *Page) OpenWidgetStudio(kind ...string) {
 	p.widgetOpen = true
-	if len(kind) > 0 && (kind[0] == "compact" || kind[0] == "wide") {
-		p.widgetKind = kind[0]
-	} else if p.widgetKind == "" {
+	if len(kind) > 0 {
+		switch kind[0] {
+		case "strip", "compact", "wide", "expanded":
+			p.widgetKind = kind[0]
+			return
+		}
+	}
+	if p.widgetKind == "" {
 		p.widgetKind = "compact"
 	}
 }
@@ -34,35 +39,6 @@ func (p *Page) Overlay(c *ui.Context, run kit.Runner) {
 		return
 	}
 	p.widgetSheet(c, run)
-}
-
-func (p *Page) widgetEntryCard(c *ui.Context) {
-	k := theme.Tokens(c)
-	card := ui.ButtonBase(c.Key("widget:entry")).
-		Row().
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
-		Gap(10).
-		Background(k.Card).
-		Radius(theme.RadiusCard).
-		Padding(14, theme.CardPad).
-		Cursor(ui.CursorPointer).
-		Label(i18n.T("配置与预览"))
-	theme.Elevate(c, card, theme.ElevCard)
-	theme.PressScale(card, card.Pressed(), 0.98)
-	card.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(1).MinWidth(0).Children(func() {
-			kit.IconBox(c, "widget", 38, 19, theme.RadiusField, k.AccentSoft, k.AccentText)
-			ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-				theme.Text(c, theme.TextBodyStrong, i18n.T("桌面小组件")).SingleLine()
-				theme.Text(c, theme.TextMini, i18n.T("在手机主屏实时查看 Token、费用与 7 日趋势。")).TextColor(k.Muted).SingleLine()
-			})
-		})
-		ui.Icon(c, kit.IconSVG("chevron-right")).Size(18, 18).TextColor(k.Muted).Shrink(0)
-	})
-	if card.Clicked() {
-		p.OpenWidgetStudio()
-	}
 }
 
 func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
@@ -91,10 +67,12 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 	}
 
 	kit.BottomSheet(c, i18n.T("桌面小组件"), p.CloseWidgetStudio, func() {
-		// Widget size selector
+		// Widget responsive layout tier selector
 		kit.Segmented(c, p.widgetKind, []kit.SegmentOption{
+			{Value: "strip", Label: i18n.T("横条 4×1")},
 			{Value: "compact", Label: i18n.T("紧凑 2×2")},
 			{Value: "wide", Label: i18n.T("概览 4×2")},
+			{Value: "expanded", Label: i18n.T("展开 4×3")},
 		}, func(v string) {
 			p.widgetKind = v
 		})
@@ -112,9 +90,14 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 					FillWidth().
 					Transition(theme.SubTabTransition()).
 					Children(func() {
-						if p.widgetKind == "wide" {
+						switch p.widgetKind {
+						case "strip":
+							renderStripWidgetPreview(c, conn, ov, ws)
+						case "wide":
 							renderWideWidgetPreview(c, conn, ov, ws)
-						} else {
+						case "expanded":
+							renderExpandedWidgetPreview(c, conn, ov, ws)
+						default:
 							renderCompactWidgetPreview(c, conn, ov, ws)
 						}
 					})
@@ -168,11 +151,14 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 			ui.Row(c).Gap(8).Children(func() {
 				kit.SecondaryButton(c, i18n.T("同步小组件"), "refresh", syncNow).Grow(1)
 				kit.PrimaryButton(c, i18n.T("添加到桌面"), func() {
-					kind := p.widgetKind
+					pinKind := "compact"
+					if p.widgetKind == "wide" || p.widgetKind == "expanded" {
+						pinKind = "wide"
+					}
 					var pinned bool
 					run(func() error {
 						var err error
-						pinned, err = p.api.RequestPinWidget(kind)
+						pinned, err = p.api.RequestPinWidget(pinKind)
 						return err
 					}, func(err error) {
 						if p.onToast == nil {
@@ -194,6 +180,56 @@ func (p *Page) widgetSheet(c *ui.Context, run kit.Runner) {
 			theme.Text(c, theme.TextMini, i18n.T("长按手机桌面空白处 › 小组件 › 选择 CC Switch 亦可手动添加。")).
 				TextColor(k.Muted).TextAlign(ui.Center)
 		}
+	})
+}
+
+func renderStripWidgetPreview(c *ui.Context, conn model.ConnectionState, ov *model.UsageOverview, ws model.WidgetSettings) {
+	k := theme.Tokens(c)
+	costMode := ws.Metric == "cost"
+	barCol := k.Accent
+	if costMode {
+		barCol = k.ChartAlt
+	}
+	dotCol := k.Warn
+	if conn.Status == "online" {
+		dotCol = k.Ok
+	} else if conn.Status == "disconnected" {
+		dotCol = k.Muted
+	}
+	tokensTxt, costTxt, _, _ := previewStats(ov)
+	heroLabel, heroVal := i18n.T("总 Token"), tokensTxt
+	secLabel, secVal, secCol := i18n.T("预估费用"), costTxt, k.ChartAlt
+	if costMode {
+		heroLabel, heroVal = i18n.T("预估费用"), costTxt
+		secLabel, secVal, secCol = i18n.T("总 Token"), tokensTxt, k.Text
+	}
+
+	card := ui.Row(c.Key("preview:strip")).
+		FillWidth().
+		Background(k.Card).
+		Border(1, k.Hair).
+		Radius(theme.RadiusCard).
+		Padding(10, 12).
+		AlignItems(ui.Center).
+		Gap(10)
+	theme.Elevate(c, card, theme.ElevCard)
+	card.Children(func() {
+		ui.Box(c).Size(7, 7).Radius(theme.RadiusFull).Background(dotCol).Shrink(0)
+		ui.Column(c).Grow(1).Basis(0).Gap(1).MinWidth(0).Children(func() {
+			theme.Text(c, theme.TextMini, heroLabel).TextColor(k.AccentText).FontWeight(600).SingleLine()
+			theme.Num(c, theme.TextNumber, heroVal).TextColor(k.Text).FontWeight(700).SingleLine()
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(1).MinWidth(0).Children(func() {
+			theme.Text(c, theme.TextMini, secLabel).TextColor(k.Muted).SingleLine()
+			theme.Num(c, theme.TextSection, secVal).TextColor(secCol).FontWeight(700).SingleLine()
+		})
+		ui.Box(c).Width(56).Shrink(0).Children(func() {
+			drawMiniSparkline(c, ov, costMode, barCol, 30)
+		})
+		kit.Badge(c, rangeChipLabel(ws.Range), kit.BadgeAccent)
+		ui.Box(c).Size(20, 20).Radius(theme.RadiusFull).Background(k.Track).Center().Shrink(0).Children(func() {
+			ui.Icon(c, kit.IconSVG("refresh")).Size(11, 11).TextColor(k.Muted)
+		})
 	})
 }
 
@@ -383,6 +419,119 @@ func renderWideWidgetPreview(c *ui.Context, conn model.ConnectionState, ov *mode
 				}
 			})
 		})
+	})
+}
+
+func renderExpandedWidgetPreview(c *ui.Context, conn model.ConnectionState, ov *model.UsageOverview, ws model.WidgetSettings) {
+	k := theme.Tokens(c)
+	costMode := ws.Metric == "cost"
+	barCol := k.Accent
+	if costMode {
+		barCol = k.ChartAlt
+	}
+	dotCol := k.Warn
+	if conn.Status == "online" {
+		dotCol = k.Ok
+	} else if conn.Status == "disconnected" {
+		dotCol = k.Muted
+	}
+	host := conn.DeviceName
+	if host == "" {
+		host = "CC Switch"
+	}
+	tokensTxt, costTxt, reqTxt, hitTxt := previewStats(ov)
+	pill := rangeChipLabel(ws.Range)
+	if ws.AppType != "" && ws.AppType != "all" {
+		pill += " · " + displayApp(ws.AppType)
+	}
+
+	card := ui.Column(c.Key("preview:expanded")).
+		FillWidth().
+		Background(k.Card).
+		Border(1, k.Hair).
+		Radius(theme.RadiusCard).
+		Padding(14).
+		Gap(10)
+	theme.Elevate(c, card, theme.ElevCard)
+	card.Children(func() {
+		// Header row
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
+				ui.Box(c).Size(7, 7).Radius(theme.RadiusFull).Background(dotCol).Shrink(0)
+				theme.Text(c, theme.TextCaption, host).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+				kit.Badge(c, pill, kit.BadgeAccent)
+			})
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+				status := kit.FormatRelativeMs(conn.LastSyncAt)
+				if conn.Status != "online" {
+					status = i18n.T("离线快照")
+				}
+				theme.Num(c, theme.TextMini, status).TextColor(k.Muted).SingleLine()
+				ui.Box(c).Size(20, 20).Radius(theme.RadiusFull).Background(k.Track).Center().Children(func() {
+					ui.Icon(c, kit.IconSVG("refresh")).Size(11, 11).TextColor(k.Muted)
+				})
+			})
+		})
+
+		// 2x2 metrics with sub-captions
+		ui.Grid(c).ColumnTracks(ui.Fr(1), ui.Fr(1)).GapX(10).GapY(8).Children(func() {
+			miniMetric(c, i18n.T("总 Token"), tokensTxt, k.Text, !costMode)
+			miniMetric(c, i18n.T("预估费用"), costTxt, k.ChartAlt, costMode)
+			miniMetric(c, i18n.T("请求次数"), reqTxt, k.Text, false)
+			miniMetric(c, i18n.T("缓存命中"), hitTxt, k.ChartCache, false)
+		})
+
+		ui.Box(c).Height(1).Background(k.Hair)
+
+		// Full-width trend chart + ticks
+		ui.Column(c).Gap(4).Children(func() {
+			drawMiniSparkline(c, ov, costMode, barCol, 64)
+			if ov != nil && len(ov.Trends) > 0 {
+				pts := ov.Trends
+				if len(pts) > 7 {
+					pts = pts[len(pts)-7:]
+				}
+				ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
+					theme.Num(c, theme.TextMini, shortDate(pts[0].Date)).TextColor(k.Muted)
+					if len(pts) > 2 {
+						theme.Num(c, theme.TextMini, shortDate(pts[len(pts)/2].Date)).TextColor(k.Muted)
+					}
+					if len(pts) > 1 {
+						theme.Num(c, theme.TextMini, shortDate(pts[len(pts)-1].Date)).TextColor(k.Muted)
+					}
+				})
+			}
+		})
+
+		// Full-width top model bar
+		if ov != nil && len(ov.Models) > 0 && ov.Summary.RealTotalTokens > 0 {
+			top := ov.Models[0]
+			share := float32(float64(top.TotalTokens) / float64(ov.Summary.RealTotalTokens))
+			if share > 1 {
+				share = 1
+			}
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(1).MinWidth(0).Children(func() {
+						if modelIcon := kit.ResolveModelIcon(top.Model); modelIcon != "" {
+							kit.BrandIconBox(c, modelIcon, top.Model, 16, 4)
+						}
+						theme.Text(c, theme.TextMini, top.Model).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+					})
+					theme.Num(c, theme.TextMini, fmt.Sprintf("%.0f%%", share*100)).TextColor(k.Text).FontWeight(600).Shrink(0)
+				})
+				ui.Box(c).Height(6).Draw(func(pt *ui.Painter, r ui.Rect) {
+					pt.Fill(r, k.Track, r.H/2)
+					if share > 0 {
+						fw := r.W * share
+						if fw < r.H {
+							fw = r.H
+						}
+						pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fw, H: r.H}, k.ChartAlt, r.H/2)
+					}
+				})
+			})
+		}
 	})
 }
 

@@ -50,16 +50,74 @@ type Shell struct {
 	toastMsg   string
 	toastErr   bool
 	toastUntil time.Time
-	forceDark  *bool
+	appearance string
+}
+
+// NormalizeAppearance normalizes any persisted appearance value to "light", "dark", or "system".
+func NormalizeAppearance(mode string) string {
+	switch mode {
+	case "light":
+		return "light"
+	case "dark":
+		return "dark"
+	default:
+		return "system"
+	}
+}
+
+// ApplyMyGoThemeSource updates the process-wide MyGo appearance source.
+func ApplyMyGoThemeSource(mode string) {
+	switch NormalizeAppearance(mode) {
+	case "light":
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case "dark":
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
+
+func appearanceIcon(mode string) string {
+	switch NormalizeAppearance(mode) {
+	case "light":
+		return "sun"
+	case "dark":
+		return "moon"
+	default:
+		return "theme-auto"
+	}
+}
+
+func appearanceLabel(mode string) string {
+	switch NormalizeAppearance(mode) {
+	case "light":
+		return i18n.T("日间")
+	case "dark":
+		return i18n.T("夜间")
+	default:
+		return i18n.T("跟随系统")
+	}
+}
+
+func nextAppearance(mode string) string {
+	switch NormalizeAppearance(mode) {
+	case "system":
+		return "light"
+	case "light":
+		return "dark"
+	default:
+		return "system"
+	}
 }
 
 func New(api app.API) *Shell {
 	s := &Shell{
-		api:       api,
-		tab:       TabQuotas,
-		tabDir:    1,
-		scrolls:   map[Tab]*ui.ScrollState{},
-		refreshes: map[Tab]*ui.RefreshState{},
+		api:        api,
+		tab:        TabQuotas,
+		tabDir:     1,
+		scrolls:    map[Tab]*ui.ScrollState{},
+		refreshes:  map[Tab]*ui.RefreshState{},
+		appearance: NormalizeAppearance(api.Settings().Appearance),
 	}
 	s.quotasPage = quotas.New(api, func() { s.setTab(TabDevices) }, s.ShowToast)
 	s.usagePage = usage.New(api, func() { s.setTab(TabDevices) }, s.ShowToast)
@@ -116,8 +174,36 @@ func (s *Shell) setTab(t Tab) {
 }
 
 func (s *Shell) SetForceDark(dark bool) {
-	s.forceDark = &dark
+	if dark {
+		s.appearance = "dark"
+	} else {
+		s.appearance = "light"
+	}
 	s.Redraw()
+}
+
+func (s *Shell) Appearance() string {
+	return NormalizeAppearance(s.appearance)
+}
+
+func (s *Shell) SetAppearance(mode string) {
+	s.appearance = NormalizeAppearance(mode)
+	if mygo.App.IsReady() {
+		ApplyMyGoThemeSource(s.appearance)
+	}
+	s.Redraw()
+}
+
+func (s *Shell) cycleAppearance() {
+	next := nextAppearance(s.appearance)
+	st := s.api.Settings()
+	st.Appearance = next
+	if err := s.api.SaveSettings(st); err != nil {
+		s.ShowToast(err.Error(), true)
+		return
+	}
+	s.SetAppearance(next)
+	s.ShowToast(i18n.Tf("外观：%s", appearanceLabel(next)), false)
 }
 
 func (s *Shell) DevicesPage() *devices.Page { return s.devicesPage }
@@ -254,21 +340,19 @@ func (s *Shell) View(c *ui.Context) {
 	for _, fn := range pending {
 		fn()
 	}
-	if s.forceDark != nil {
-		base := ui.LightTheme() // design-ok: test/user appearance override
-		if *s.forceDark {
-			base = ui.DarkTheme() // design-ok: test/user appearance override
-		}
-		c.SetTheme(base)
+	switch NormalizeAppearance(s.appearance) {
+	case "dark":
+		c.SetTheme(ui.DarkTheme()) // design-ok: test/user appearance override
+	case "light":
+		c.SetTheme(ui.LightTheme()) // design-ok: test/user appearance override
 	}
 	theme.ApplyTheme(c)
 	k := theme.Tokens(c)
-	top, right, bottom, left := c.SafeArea()
+	_, _, bottom, _ := c.SafeArea()
 
 	root := ui.Column(c.Key("root")).
 		Fill().
-		Background(k.Bg).
-		Padding(top, right, 0, left)
+		Background(k.Bg)
 
 	root.Children(func() {
 		st := s.scrollState(s.tab)
@@ -295,7 +379,7 @@ func (s *Shell) View(c *ui.Context) {
 				s.triggerTabRefresh(activeTab, rs)
 			}
 			scroll.Children(func() {
-				ui.Column(c).Padding(6, theme.PagePad, 24, theme.PagePad).Gap(theme.CardGap).Children(func() {
+				ui.Column(c).Padding(4, theme.PagePad, 24, theme.PagePad).Gap(theme.CardGap).Children(func() {
 					switch activeTab {
 					case TabQuotas:
 						s.quotasPage.View(c, s.run)
@@ -317,7 +401,7 @@ func (s *Shell) View(c *ui.Context) {
 		}
 		s.usagePage.Overlay(c, s.run)
 		s.devicesPage.Overlay(c, s.run)
-		s.toastOverlay(c, bottom)
+		s.toastOverlay(c)
 	})
 }
 
@@ -332,7 +416,7 @@ func (s *Shell) header(c *ui.Context, scrolled bool) {
 	}
 
 	bar := ui.Row(c.Key("topbar")).
-		Padding(10, theme.PagePad, 8, theme.PagePad).
+		Padding(2, theme.PagePad, 4, theme.PagePad).
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Gap(8).
@@ -341,7 +425,7 @@ func (s *Shell) header(c *ui.Context, scrolled bool) {
 		bar.InsetShadow(0, -1, 0, 0, k.Hair)
 	}
 	bar.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 			ui.Box(c).
 				Size(8, 8).
 				Radius(theme.RadiusFull).
@@ -353,14 +437,14 @@ func (s *Shell) header(c *ui.Context, scrolled bool) {
 				Level(1).
 				ContentTransition(ui.ContentTransition{Animation: &theme.FastColor})
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(0).Shrink(1).MinWidth(0).Children(func() {
 			kit.HostPill(c, s.api.Connection(), func() {
 				if len(s.api.PairedHosts()) > 0 {
 					s.showHosts = true
 				} else {
 					s.setTab(TabDevices)
 				}
-			})
+			}).Margin(0, 4, 0, 0)
 			switch s.tab {
 			case TabQuotas:
 				kit.SurfaceIconButton(c, "refresh", i18n.T("刷新"), func() {
@@ -373,35 +457,22 @@ func (s *Shell) header(c *ui.Context, scrolled bool) {
 				kit.SurfaceIconButton(c, "refresh", i18n.T("刷新"), func() {
 					s.usagePage.Reload(s.run)
 				})
-			case TabDevices:
-				icon := "moon"
-				if k.Dark {
-					icon = "sun"
-				}
-				kit.SurfaceIconButton(c, icon, i18n.T("外观"), func() {
-					next := !k.Dark
-					st := s.api.Settings()
-					if next {
-						st.Appearance = "dark"
-					} else {
-						st.Appearance = "light"
-					}
-					if err := s.api.SaveSettings(st); err != nil {
-						s.ShowToast(err.Error(), true)
-						return
-					}
-					s.forceDark = &next
-				})
 			}
+			kit.SurfaceIconButton(c, appearanceIcon(s.appearance), i18n.T("外观"), s.cycleAppearance)
 		})
 	})
 }
 
 func (s *Shell) bottomBar(c *ui.Context, safeBottom float32) {
 	k := theme.Tokens(c)
+	navBottom := safeBottom
+	if navBottom > 120 {
+		navBottom = 0
+	}
 	bar := ui.Row(c.Key("tabbar")).
 		Background(k.Card).
-		Padding(8, 12, 8+safeBottom, 12).
+		Padding(8, 12, 8+navBottom, 12).
+		Margin(0, 0, -navBottom, 0).
 		AlignItems(ui.Center).
 		Shrink(0).
 		Role(ui.RoleTabList)
@@ -525,7 +596,7 @@ func (s *Shell) hostSwitcherSheet(c *ui.Context) {
 	})
 }
 
-func (s *Shell) toastOverlay(c *ui.Context, safeBottom float32) {
+func (s *Shell) toastOverlay(c *ui.Context) {
 	s.mu.Lock()
 	msg, isErr, until := s.toastMsg, s.toastErr, s.toastUntil
 	s.mu.Unlock()
@@ -541,7 +612,7 @@ func (s *Shell) toastOverlay(c *ui.Context, safeBottom float32) {
 		Absolute().
 		Left(theme.PagePad).
 		Right(theme.PagePad).
-		Bottom(theme.BottomBarH + safeBottom + 16).
+		Bottom(theme.BottomBarH + 16).
 		Justify(ui.Center).
 		IgnoreInput(true).
 		Children(func() {

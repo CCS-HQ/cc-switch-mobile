@@ -378,3 +378,103 @@ func TestTailscaleCardAndSheet(t *testing.T) {
 		t.Fatalf("expected Auth Key field after enabling Tailscale, texts=%v", tt.Texts())
 	}
 }
+
+func TestAppearanceThreeModeCycleAcrossAllTabs(t *testing.T) {
+	api := fake.New()
+	s := New(api)
+	defer s.Close()
+	s.SetTab(TabQuotas)
+
+	tt := ui.NewTester(s.View, 390, 844)
+	tt.SetDark(true)
+	tt.Frame()
+
+	if got := s.Appearance(); got != "system" {
+		t.Fatalf("expected default appearance 'system', got %q", got)
+	}
+	// Verify appearance button exists on TabQuotas and click: system -> light.
+	btnQ, ok := tt.AccessByRole(ui.RoleButton, "外观")
+	if !ok {
+		t.Fatal("expected '外观' button in top-right header on TabQuotas")
+	}
+	tt.ClickAt(btnQ.Bounds.X+btnQ.Bounds.W/2, btnQ.Bounds.Y+btnQ.Bounds.H/2)
+	tt.Frame()
+	if got := s.Appearance(); got != "light" {
+		t.Fatalf("expected 'light' after first click, got %q", got)
+	}
+	if got := api.Settings().Appearance; got != "light" {
+		t.Fatalf("expected persisted appearance 'light', got %q", got)
+	}
+	if !tt.HasText("外观：日间") {
+		t.Fatalf("expected toast '外观：日间', texts=%v", tt.Texts())
+	}
+
+	// Switch to TabUsage and click: light -> dark.
+	s.SetTab(TabUsage)
+	tt.Frame()
+	btnU, ok := tt.AccessByRole(ui.RoleButton, "外观")
+	if !ok {
+		t.Fatal("expected '外观' button in top-right header on TabUsage")
+	}
+	tt.ClickAt(btnU.Bounds.X+btnU.Bounds.W/2, btnU.Bounds.Y+btnU.Bounds.H/2)
+	tt.Frame()
+	if got := s.Appearance(); got != "dark" {
+		t.Fatalf("expected 'dark' after second click, got %q", got)
+	}
+	if got := api.Settings().Appearance; got != "dark" {
+		t.Fatalf("expected persisted appearance 'dark', got %q", got)
+	}
+	if !tt.HasText("外观：夜间") {
+		t.Fatalf("expected toast '外观：夜间', texts=%v", tt.Texts())
+	}
+
+	// Switch to TabDevices and click: dark -> system.
+	s.SetTab(TabDevices)
+	tt.Frame()
+	btnD, ok := tt.AccessByRole(ui.RoleButton, "外观")
+	if !ok {
+		t.Fatal("expected '外观' button in top-right header on TabDevices")
+	}
+	tt.ClickAt(btnD.Bounds.X+btnD.Bounds.W/2, btnD.Bounds.Y+btnD.Bounds.H/2)
+	tt.Frame()
+	if got := s.Appearance(); got != "system" {
+		t.Fatalf("expected 'system' after third click, got %q", got)
+	}
+	if got := api.Settings().Appearance; got != "system" {
+		t.Fatalf("expected persisted appearance 'system', got %q", got)
+	}
+	if !tt.HasText("外观：跟随系统") {
+		t.Fatalf("expected toast '外观：跟随系统', texts=%v", tt.Texts())
+	}
+}
+
+func TestUsageSingleWidgetEntryAndResponsiveStudio(t *testing.T) {
+	api := fake.New()
+	s := New(api)
+	defer s.Close()
+	s.SetForceDark(false)
+	s.SetTab(TabUsage)
+
+	tt := ui.NewTester(s.View, 390, 844)
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Bottom duplicate widget entry must be removed.
+	if tt.HasText("配置与预览") || tt.HasText("在手机主屏实时查看 Token、费用与 7 日趋势。") {
+		t.Fatalf("expected duplicate bottom widget entry removed, texts=%v", tt.Texts())
+	}
+
+	// Top-bar widget button still opens the studio and supports all 4 responsive tiers.
+	if err := tt.Click("桌面小组件"); err != nil {
+		t.Fatalf("click top-bar widget button: %v", err)
+	}
+	tt.Frame()
+	for _, label := range []string{"横条 4×1", "紧凑 2×2", "概览 4×2", "展开 4×3"} {
+		seg, ok := tt.AccessByRole(ui.RoleRadio, label)
+		if !ok {
+			t.Fatalf("expected responsive preview tier radio %q", label)
+		}
+		tt.ClickAt(seg.Bounds.X+seg.Bounds.W/2, seg.Bounds.Y+seg.Bounds.H/2)
+		tt.Frame()
+	}
+}

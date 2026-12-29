@@ -46,12 +46,9 @@ func main() {
 	shell := view.New(api)
 	defer shell.Close()
 
-	switch api.Settings().Appearance {
-	case "dark":
-		shell.SetForceDark(true)
-	case "light":
-		shell.SetForceDark(false)
-	}
+	mode := view.NormalizeAppearance(api.Settings().Appearance)
+	view.ApplyMyGoThemeSource(mode)
+	shell.SetAppearance(mode)
 
 	mygo.App.OnOpenURL(shell.OpenPairingLink)
 	mygo.Power.OnSuspend(func() { api.SetBackground(true) })

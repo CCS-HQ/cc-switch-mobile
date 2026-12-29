@@ -235,6 +235,8 @@ func HostPill(c *ui.Context, conn model.ConnectionState, onTap func()) ui.Elemen
 		Row().
 		AlignItems(ui.Center).
 		Gap(7).
+		Shrink(1).
+		MinWidth(0).
 		Cursor(ui.CursorPointer).
 		Label(label)
 	if conn.Status == "online" {
@@ -245,7 +247,7 @@ func HostPill(c *ui.Context, conn model.ConnectionState, onTap func()) ui.Elemen
 		ui.Box(c).Size(13, 13).Radius(theme.RadiusFull).Background(halo).Center().Shrink(0).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(theme.RadiusFull).Background(dot)
 		})
-		theme.Num(c, theme.TextCaption, label).TextColor(fg).SingleLine().FontWeight(500)
+		theme.Num(c, theme.TextCaption, label).TextColor(fg).SingleLine().FontWeight(500).Shrink(1).MinWidth(0)
 	})
 	if btn.Clicked() && onTap != nil {
 		onTap()
@@ -379,15 +381,7 @@ func QuotaBar(c *ui.Context, row model.QuotaRow, quotaDisplay string, showPace b
 		pctText = i18n.T("额度用尽")
 	}
 
-	barStart, barEnd := k.Ok, k.OkEnd
-	pctColor := k.OkText
-	if row.Exhausted {
-		barStart, barEnd = k.Bad, k.BadEnd
-		pctColor = k.BadText
-	} else if row.Warn {
-		barStart, barEnd = k.Warn, k.WarnEnd
-		pctColor = k.WarnText
-	}
+	barGrad, pctColor := theme.QuotaMeterStyle(k, used, row.Warn, row.Exhausted)
 
 	// Compute elapsed-time pace tick (0..1) if windowSeconds & resetsAt are available.
 	paceFrac := float32(-1)
@@ -446,7 +440,7 @@ func QuotaBar(c *ui.Context, row model.QuotaRow, quotaDisplay string, showPace b
 				if fw > r.W {
 					fw = r.W
 				}
-				pt.FillGradient(ui.Rect{X: r.X, Y: y, W: fw, H: trackH}, theme.LinearGrad(barStart, barEnd, 90), trackH/2)
+				pt.FillGradient(ui.Rect{X: r.X, Y: y, W: fw, H: trackH}, barGrad, trackH/2)
 			}
 			if paceFrac >= 0 {
 				px := r.X + r.W*paceFrac

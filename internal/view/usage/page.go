@@ -25,7 +25,7 @@ type Page struct {
 	appScroll   ui.ScrollState
 	revealApp   string
 	widgetOpen  bool
-	widgetKind  string // "compact" | "wide"
+	widgetKind  string // "strip" | "compact" | "wide" | "expanded"
 	onGoDevices func()
 	onToast     func(string, bool)
 }
@@ -141,7 +141,6 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 				TextColor(k.Muted).TextAlign(ui.Center)
 			kit.SecondaryButton(c, i18n.T("刷新"), "refresh", func() { p.Reload(run) })
 		})
-		p.widgetEntryCard(c)
 		return
 	}
 
@@ -192,8 +191,6 @@ func (p *Page) View(c *ui.Context, run kit.Runner) {
 			p.logsCard(c, ov)
 		}
 	})
-
-	p.widgetEntryCard(c)
 }
 
 func (p *Page) appChip(c *ui.Context, id, label string, run kit.Runner) {

@@ -81,3 +81,27 @@ func TestBrandIconsCatalog(t *testing.T) {
 		t.Errorf("expected gemini, got %q", got)
 	}
 }
+
+func TestCoreActionIconsDistinct(t *testing.T) {
+	if IconSVG("widget") == nil {
+		t.Fatal("missing widget icon")
+	}
+	if IconSVG("apps") == nil {
+		t.Fatal("missing apps icon")
+	}
+	if IconSVG("theme-auto") == nil {
+		t.Fatal("missing theme-auto icon")
+	}
+	if IconSVG("widget") == IconSVG("apps") {
+		t.Fatal("expected widget and apps icons to be distinct")
+	}
+	for name, svg := range icons {
+		if svg == nil {
+			t.Errorf("icon %q is nil", name)
+			continue
+		}
+		if unsup := svg.Unsupported(); len(unsup) > 0 {
+			t.Errorf("icon %q has unsupported features: %v", name, unsup)
+		}
+	}
+}

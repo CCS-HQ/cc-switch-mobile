@@ -1,5 +1,6 @@
 package ccswitch_mobile.internal.widget
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -7,24 +8,32 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
-import android.text.TextPaint
-import android.text.TextUtils
+import android.view.View
+import android.widget.RemoteViews
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object WidgetRenderer {
+    enum class LayoutTier {
+        UNPAIRED,
+        STRIP,
+        COMPACT,
+        TALL,
+        WIDE,
+        EXPANDED,
+    }
+
     private data class Palette(
-        val card: Int,
+        val cardRes: Int,
+        val pillRes: Int,
+        val btnRes: Int,
         val track: Int,
         val hair: Int,
-        val line: Int,
         val text: Int,
         val muted: Int,
         val accent: Int,
         val accentText: Int,
-        val accentSoft: Int,
         val ok: Int,
         val warn: Int,
         val chartAlt: Int,
@@ -32,15 +41,15 @@ internal object WidgetRenderer {
     )
 
     private val lightPalette = Palette(
-        card = Color.parseColor("#FFFFFF"),
+        cardRes = R.drawable.ccswitch_widget_card_light,
+        pillRes = R.drawable.ccswitch_widget_pill_light,
+        btnRes = R.drawable.ccswitch_widget_btn_light,
         track = Color.parseColor("#EFECE6"),
         hair = Color.parseColor("#E7E3DC"),
-        line = Color.parseColor("#D8D3C9"),
         text = Color.parseColor("#18181B"),
         muted = Color.parseColor("#5F5C56"),
         accent = Color.parseColor("#BF4A20"),
         accentText = Color.parseColor("#9E3915"),
-        accentSoft = Color.parseColor("#FDF0EA"),
         ok = Color.parseColor("#1D8A56"),
         warn = Color.parseColor("#C87812"),
         chartAlt = Color.parseColor("#1E7A8A"),
@@ -48,160 +57,280 @@ internal object WidgetRenderer {
     )
 
     private val darkPalette = Palette(
-        card = Color.parseColor("#16181E"),
+        cardRes = R.drawable.ccswitch_widget_card_dark,
+        pillRes = R.drawable.ccswitch_widget_pill_dark,
+        btnRes = R.drawable.ccswitch_widget_btn_dark,
         track = Color.parseColor("#21242C"),
         hair = Color.parseColor("#252832"),
-        line = Color.parseColor("#333744"),
         text = Color.parseColor("#F4F3EF"),
         muted = Color.parseColor("#9D9A92"),
         accent = Color.parseColor("#EA774E"),
         accentText = Color.parseColor("#F7A181"),
-        accentSoft = Color.parseColor("#2E1E19"),
         ok = Color.parseColor("#39C87E"),
         warn = Color.parseColor("#F2A93B"),
         chartAlt = Color.parseColor("#4CC0D0"),
         chartCache = Color.parseColor("#9296E8"),
     )
 
-    fun render(context: Context, snap: Snapshot, wide: Boolean, widthDp: Int, heightDp: Int): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val targetW = (widthDp.coerceIn(if (wide) 248 else 140, if (wide) 460 else 280) * density).roundToInt()
-            .coerceAtMost(960)
-        val targetH = (heightDp.coerceIn(132, 260) * density).roundToInt()
-            .coerceAtMost(560)
+    fun selectTier(paired: Boolean, widthDp: Float, heightDp: Float): LayoutTier {
+        if (!paired) return LayoutTier.UNPAIRED
+        if (heightDp < 108f || widthDp < 132f) return LayoutTier.STRIP
+        if (widthDp < 236f && heightDp < 210f) return LayoutTier.COMPACT
+        if (widthDp < 236f) return LayoutTier.TALL
+        if (heightDp < 210f) return LayoutTier.WIDE
+        return LayoutTier.EXPANDED
+    }
 
-        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
+    fun buildRemoteViews(
+        context: Context,
+        snap: Snapshot,
+        widthDp: Float,
+        heightDp: Float,
+        openPI: PendingIntent,
+        refreshPI: PendingIntent,
+    ): RemoteViews {
         val dark = isDark(context, snap.appearance)
         val p = if (dark) darkPalette else lightPalette
+        val density = context.resources.displayMetrics.density.coerceIn(1f, 3.5f)
+        val tier = selectTier(snap.paired, widthDp, heightDp)
 
-        val dp = targetH / 160f
-        val w = targetW.toFloat()
-        val h = targetH.toFloat()
-
-        // Outer rounded card + subtle border
-        val borderInset = 1f * dp
-        val cardRect = RectF(borderInset, borderInset, w - borderInset, h - borderInset)
-        val radius = 22f * dp
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = p.card
-        paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(cardRect, radius, radius, paint)
-
-        paint.color = p.hair
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = max(1.2f, 1.1f * dp)
-        canvas.drawRoundRect(cardRect, radius, radius, paint)
-        paint.style = Paint.Style.FILL
-
-        val pad = 14f * dp
-        if (!snap.paired) {
-            drawUnpaired(canvas, p, snap, w, h, pad, dp)
-            return bmp
+        val layoutRes = when (tier) {
+            LayoutTier.UNPAIRED -> R.layout.ccswitch_widget_unpaired
+            LayoutTier.STRIP -> R.layout.ccswitch_widget_strip
+            LayoutTier.COMPACT -> R.layout.ccswitch_widget_compact
+            LayoutTier.TALL -> R.layout.ccswitch_widget_tall
+            LayoutTier.WIDE -> R.layout.ccswitch_widget_wide
+            LayoutTier.EXPANDED -> R.layout.ccswitch_widget_expanded
         }
 
-        if (wide) {
-            drawWide(canvas, p, snap, w, h, pad, dp)
-        } else {
-            drawCompact(canvas, p, snap, w, h, pad, dp)
+        val views = RemoteViews(context.packageName, layoutRes)
+        views.setInt(R.id.ccswitch_widget_root, "setBackgroundResource", p.cardRes)
+        views.setInt(R.id.ccswitch_widget_refresh_bg, "setImageResource", p.btnRes)
+        views.setInt(R.id.ccswitch_widget_refresh_icon, "setColorFilter", p.muted)
+        views.setOnClickPendingIntent(R.id.ccswitch_widget_tap_open, openPI)
+        views.setOnClickPendingIntent(R.id.ccswitch_widget_tap_refresh, refreshPI)
+
+        when (tier) {
+            LayoutTier.UNPAIRED -> bindUnpaired(views, p, snap, heightDp)
+            LayoutTier.STRIP -> bindStrip(views, p, snap, widthDp, density)
+            LayoutTier.COMPACT -> bindCompact(views, p, snap, widthDp, heightDp, density)
+            LayoutTier.TALL -> bindTall(views, p, snap, widthDp, heightDp, density)
+            LayoutTier.WIDE -> bindWide(views, p, snap, widthDp, heightDp, density)
+            LayoutTier.EXPANDED -> bindExpanded(views, p, snap, widthDp, heightDp, density)
         }
-        return bmp
+        return views
     }
 
-    private fun drawUnpaired(canvas: Canvas, p: Palette, snap: Snapshot, w: Float, h: Float, pad: Float, dp: Float) {
+    private fun bindUnpaired(views: RemoteViews, p: Palette, snap: Snapshot, heightDp: Float) {
         val en = snap.lang == "en"
-        val titlePaint = makeTextPaint(p.text, 15f * dp, bold = true, tnum = false)
-        val subPaint = makeTextPaint(p.muted, 11.5f * dp, bold = false, tnum = false)
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.accent }
-
-        val cx = w / 2f
-        canvas.drawCircle(cx, h * 0.34f, 6f * dp, dotPaint)
-        val title = "CC Switch"
-        canvas.drawText(title, cx - titlePaint.measureText(title) / 2f, h * 0.54f, titlePaint)
-        val sub = if (en) "Tap to pair desktop" else "轻触打开配对"
-        canvas.drawText(sub, cx - subPaint.measureText(sub) / 2f, h * 0.70f, subPaint)
-        drawRefreshGlyph(canvas, p, w - pad - 11f * dp, pad + 11f * dp, 10f * dp, dp)
+        views.setInt(R.id.ccswitch_widget_dot, "setColorFilter", p.accent)
+        views.setTextColor(R.id.ccswitch_widget_unpaired_title, p.text)
+        views.setTextColor(R.id.ccswitch_widget_unpaired_sub, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_unpaired_sub, if (en) "Tap to pair desktop" else "轻触打开配对")
+        views.setViewVisibility(R.id.ccswitch_widget_unpaired_sub, if (heightDp < 88f) View.GONE else View.VISIBLE)
     }
 
-    private fun drawCompact(canvas: Canvas, p: Palette, snap: Snapshot, w: Float, h: Float, pad: Float, dp: Float) {
+    private fun bindStrip(views: RemoteViews, p: Palette, snap: Snapshot, widthDp: Float, density: Float) {
         val en = snap.lang == "en"
         val costPrimary = snap.metric == "cost"
-        val accentBar = if (costPrimary) p.chartAlt else p.accent
-        val refreshCx = w - pad - 10f * dp
-        val refreshCy = pad + 10f * dp
+        views.setInt(R.id.ccswitch_widget_dot, "setColorFilter", if (snap.online) p.ok else p.warn)
 
-        // Header: dot + host name + range pill + refresh glyph
-        val dotColor = if (snap.online) p.ok else p.warn
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor }
-        canvas.drawCircle(pad + 3.5f * dp, refreshCy, 3.5f * dp, dotPaint)
+        val heroLabel = if (costPrimary) (if (en) "Est. Cost" else "预估费用") else (if (en) "Tokens" else "总 Token")
+        val heroVal = if (costPrimary) snap.costText else snap.tokensText
+        views.setTextViewText(R.id.ccswitch_widget_hero_label, heroLabel)
+        views.setTextColor(R.id.ccswitch_widget_hero_label, p.accentText)
+        views.setTextViewText(R.id.ccswitch_widget_hero_value, heroVal)
+        views.setTextColor(R.id.ccswitch_widget_hero_value, p.text)
 
-        val pillText = snap.rangeLabel.ifEmpty { if (en) "7d" else "7天" }
-        val pillPaint = makeTextPaint(p.accentText, 9.5f * dp, bold = true, tnum = true)
-        val pillW = pillPaint.measureText(pillText) + 12f * dp
-        val pillH = 17f * dp
-        val pillRight = refreshCx - 16f * dp
-        val pillLeft = pillRight - pillW
-        val pillRect = RectF(pillLeft, refreshCy - pillH / 2f, pillRight, refreshCy + pillH / 2f)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.accentSoft }
-        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, bgPaint)
-        canvas.drawText(pillText, pillLeft + 6f * dp, baselineCenter(pillPaint, refreshCy), pillPaint)
+        val showSec = widthDp >= 220f
+        views.setViewVisibility(R.id.ccswitch_widget_strip_secondary, if (showSec) View.VISIBLE else View.GONE)
+        if (showSec) {
+            val secLabel = if (costPrimary) (if (en) "Tokens" else "总 Token") else (if (en) "Est. Cost" else "预估费用")
+            val secVal = if (costPrimary) snap.tokensText else snap.costText
+            views.setTextViewText(R.id.ccswitch_widget_sec_label, secLabel)
+            views.setTextColor(R.id.ccswitch_widget_sec_label, p.muted)
+            views.setTextViewText(R.id.ccswitch_widget_sec_value, secVal)
+            views.setTextColor(R.id.ccswitch_widget_sec_value, if (costPrimary) p.text else p.chartAlt)
+        }
 
-        val hostPaint = makeTextPaint(p.muted, 10.5f * dp, bold = false, tnum = false)
-        val hostX = pad + 11f * dp
-        val hostMax = max(16f, pillLeft - hostX - 5f * dp)
-        val hostLabel = ellipsize(snap.deviceName.ifEmpty { "CC Switch" }, hostPaint, hostMax)
-        canvas.drawText(hostLabel, hostX, baselineCenter(hostPaint, refreshCy), hostPaint)
+        val showChart = widthDp >= 290f && snap.trends.isNotEmpty()
+        views.setViewVisibility(R.id.ccswitch_widget_chart, if (showChart) View.VISIBLE else View.GONE)
+        if (showChart) {
+            views.setImageViewBitmap(
+                R.id.ccswitch_widget_chart,
+                renderSparklineBitmap(snap.trends, costPrimary, p, 56f, 28f, density),
+            )
+        }
 
-        drawRefreshGlyph(canvas, p, refreshCx, refreshCy, 9.5f * dp, dp)
+        val showPill = widthDp >= 155f
+        views.setViewVisibility(R.id.ccswitch_widget_pill, if (showPill) View.VISIBLE else View.GONE)
+        if (showPill) {
+            bindPill(views, p, snap.rangeLabel.ifEmpty { if (en) "7d" else "7天" })
+        }
+    }
 
-        // Hero metric label + tabular value
-        val labelPaint = makeTextPaint(p.muted, 10f * dp, bold = false, tnum = false)
+    private fun bindCompact(
+        views: RemoteViews,
+        p: Palette,
+        snap: Snapshot,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ) {
+        val en = snap.lang == "en"
+        val costPrimary = snap.metric == "cost"
+        val padPx = ((if (min(widthDp, heightDp) < 125f) 10f else 12f) * density).roundToInt()
+        views.setViewPadding(R.id.ccswitch_widget_tap_open, padPx, padPx, padPx, padPx)
+
+        views.setInt(R.id.ccswitch_widget_dot, "setColorFilter", if (snap.online) p.ok else p.warn)
+        views.setTextViewText(R.id.ccswitch_widget_host, snap.deviceName.ifEmpty { "CC Switch" })
+        views.setTextColor(R.id.ccswitch_widget_host, p.muted)
+        bindPill(views, p, snap.rangeLabel.ifEmpty { if (en) "7d" else "7天" })
+
         val heroLabel = if (costPrimary) (if (en) "Est. Cost" else "预估费用") else (if (en) "Total Tokens" else "总 Token")
         val heroVal = if (costPrimary) snap.costText else snap.tokensText
-        canvas.drawText(heroLabel, pad, pad + 35f * dp, labelPaint)
+        views.setTextViewText(R.id.ccswitch_widget_hero_label, heroLabel)
+        views.setTextColor(R.id.ccswitch_widget_hero_label, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_hero_value, heroVal)
+        views.setTextColor(R.id.ccswitch_widget_hero_value, p.text)
 
-        val heroPaint = makeTextPaint(p.text, 24f * dp, bold = true, tnum = true)
-        val maxHeroW = w - pad * 2f
-        if (heroPaint.measureText(heroVal) > maxHeroW) {
-            heroPaint.textSize = 20f * dp
+        val showChart = heightDp >= 122f
+        views.setViewVisibility(R.id.ccswitch_widget_chart, if (showChart) View.VISIBLE else View.GONE)
+        if (showChart) {
+            val cw = max(80f, widthDp - 24f)
+            val ch = max(28f, heightDp - 102f)
+            views.setImageViewBitmap(
+                R.id.ccswitch_widget_chart,
+                renderSparklineBitmap(snap.trends, costPrimary, p, cw, ch, density),
+            )
         }
-        canvas.drawText(ellipsize(heroVal, heroPaint, maxHeroW), pad, pad + 61f * dp, heroPaint)
 
-        // 7-bar sparkline
-        val chartTop = pad + 72f * dp
-        val chartBottom = h - pad - 20f * dp
-        drawBarChart(canvas, p, snap.trends, costPrimary, accentBar, pad, chartTop, w - pad, chartBottom, dp)
-
-        // Footer secondary metrics
-        val footerPaint = makeTextPaint(p.muted, 9.8f * dp, bold = false, tnum = true)
-        val footerY = h - pad - 3f * dp
         val leftFooter = if (costPrimary) snap.tokensText else snap.costText
         val rightFooter = if (costPrimary) {
             "${if (en) "Req" else "请求"} ${snap.requestsText}"
         } else {
             "${if (en) "Hit" else "命中"} ${snap.cacheHitText}"
         }
-        canvas.drawText(leftFooter, pad, footerY, footerPaint)
-        val rw = footerPaint.measureText(rightFooter)
-        val rightPaint = makeTextPaint(if (costPrimary) p.accentText else p.chartAlt, 9.8f * dp, bold = true, tnum = true)
-        canvas.drawText(rightFooter, w - pad - rightPaint.measureText(rightFooter).coerceAtLeast(rw * 0.5f), footerY, rightPaint)
+        views.setTextViewText(R.id.ccswitch_widget_footer_left, leftFooter)
+        views.setTextColor(R.id.ccswitch_widget_footer_left, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_footer_right, rightFooter)
+        views.setTextColor(R.id.ccswitch_widget_footer_right, if (costPrimary) p.accentText else p.chartAlt)
     }
 
-    private fun drawWide(canvas: Canvas, p: Palette, snap: Snapshot, w: Float, h: Float, pad: Float, dp: Float) {
+    private fun bindTall(
+        views: RemoteViews,
+        p: Palette,
+        snap: Snapshot,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ) {
         val en = snap.lang == "en"
         val costPrimary = snap.metric == "cost"
-        val accentBar = if (costPrimary) p.chartAlt else p.accent
-        val headerCy = pad + 10f * dp
-        val refreshCx = w - pad - 10f * dp
+        views.setInt(R.id.ccswitch_widget_dot, "setColorFilter", if (snap.online) p.ok else p.warn)
+        views.setTextViewText(R.id.ccswitch_widget_host, snap.deviceName.ifEmpty { "CC Switch" })
+        views.setTextColor(R.id.ccswitch_widget_host, p.muted)
+        bindPill(views, p, snap.rangeLabel.ifEmpty { if (en) "7d" else "7天" })
 
-        // Header
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (snap.online) p.ok else p.warn }
-        canvas.drawCircle(pad + 3.5f * dp, headerCy, 3.5f * dp, dotPaint)
+        val heroLabel = if (costPrimary) (if (en) "Est. Cost" else "预估费用") else (if (en) "Total Tokens" else "总 Token")
+        val heroVal = if (costPrimary) snap.costText else snap.tokensText
+        val heroSub = if (costPrimary) snap.successText.takeIf { it.isNotEmpty() }?.let { "${if (en) "OK" else "成功率"} $it" }.orEmpty() else snap.inOutText
+        views.setTextViewText(R.id.ccswitch_widget_hero_label, heroLabel)
+        views.setTextColor(R.id.ccswitch_widget_hero_label, p.accentText)
+        views.setTextViewText(R.id.ccswitch_widget_hero_value, heroVal)
+        views.setTextColor(R.id.ccswitch_widget_hero_value, p.text)
+        views.setTextViewText(R.id.ccswitch_widget_hero_sub, heroSub)
+        views.setTextColor(R.id.ccswitch_widget_hero_sub, p.muted)
+        views.setViewVisibility(R.id.ccswitch_widget_hero_sub, if (heroSub.isEmpty()) View.GONE else View.VISIBLE)
 
-        val hostPaint = makeTextPaint(p.text, 12f * dp, bold = true, tnum = false)
-        val hostX = pad + 12f * dp
-        val hostStr = ellipsize(snap.deviceName.ifEmpty { "CC Switch" }, hostPaint, w * 0.34f)
-        canvas.drawText(hostStr, hostX, baselineCenter(hostPaint, headerCy), hostPaint)
+        val secLabel = if (costPrimary) (if (en) "Tokens" else "总 Token") else (if (en) "Est. Cost" else "预估费用")
+        val secVal = if (costPrimary) snap.tokensText else snap.costText
+        views.setTextViewText(R.id.ccswitch_widget_m2_label, secLabel)
+        views.setTextColor(R.id.ccswitch_widget_m2_label, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m2_value, secVal)
+        views.setTextColor(R.id.ccswitch_widget_m2_value, if (costPrimary) p.text else p.chartAlt)
+
+        val thirdLabel = if (costPrimary) (if (en) "Requests" else "请求次数") else (if (en) "Cache Hit" else "缓存命中")
+        val thirdVal = if (costPrimary) snap.requestsText else snap.cacheHitText
+        views.setTextViewText(R.id.ccswitch_widget_m4_label, thirdLabel)
+        views.setTextColor(R.id.ccswitch_widget_m4_label, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m4_value, thirdVal)
+        views.setTextColor(R.id.ccswitch_widget_m4_value, p.chartCache)
+
+        views.setInt(R.id.ccswitch_widget_divider, "setBackgroundColor", p.hair)
+
+        val cw = max(100f, widthDp - 28f)
+        val ch = max(44f, heightDp - 196f)
+        views.setImageViewBitmap(
+            R.id.ccswitch_widget_chart,
+            renderSparklineBitmap(snap.trends, costPrimary, p, cw, ch, density),
+        )
+        bindDateTicks(views, p, snap.trends, includeMid = false)
+        bindModelBlock(views, p, snap, widthDp - 28f, 6f, density)
+    }
+
+    private fun bindWide(
+        views: RemoteViews,
+        p: Palette,
+        snap: Snapshot,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ) {
+        val en = snap.lang == "en"
+        val costPrimary = snap.metric == "cost"
+        val padPx = ((if (heightDp < 125f) 10f else 13f) * density).roundToInt()
+        views.setViewPadding(R.id.ccswitch_widget_tap_open, padPx, padPx, padPx, padPx)
+
+        bindWideHeader(views, p, snap, en)
+        bindFourMetrics(views, p, snap, en, costPrimary, includeSubs = false)
+        views.setInt(R.id.ccswitch_widget_divider, "setBackgroundColor", p.hair)
+
+        val showModel = heightDp >= 138f && snap.topModel.isNotEmpty()
+        val rightW = max(90f, (widthDp - 44f) * 0.52f)
+        val chartH = max(34f, heightDp - (if (showModel) 96f else 68f))
+        views.setImageViewBitmap(
+            R.id.ccswitch_widget_chart,
+            renderSparklineBitmap(snap.trends, costPrimary, p, rightW, chartH, density),
+        )
+        bindDateTicks(views, p, snap.trends, includeMid = false)
+
+        if (showModel) {
+            bindModelBlock(views, p, snap, rightW, 5f, density)
+        } else {
+            views.setViewVisibility(R.id.ccswitch_widget_model_block, View.GONE)
+        }
+    }
+
+    private fun bindExpanded(
+        views: RemoteViews,
+        p: Palette,
+        snap: Snapshot,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ) {
+        val en = snap.lang == "en"
+        val costPrimary = snap.metric == "cost"
+
+        bindWideHeader(views, p, snap, en)
+        bindFourMetrics(views, p, snap, en, costPrimary, includeSubs = true)
+        views.setInt(R.id.ccswitch_widget_divider, "setBackgroundColor", p.hair)
+
+        val innerW = max(140f, widthDp - 28f)
+        val chartH = max(56f, heightDp - 168f)
+        views.setImageViewBitmap(
+            R.id.ccswitch_widget_chart,
+            renderSparklineBitmap(snap.trends, costPrimary, p, innerW, chartH, density),
+        )
+        bindDateTicks(views, p, snap.trends, includeMid = true)
+        bindModelBlock(views, p, snap, innerW, 6f, density, showMeta = true)
+    }
+
+    private fun bindWideHeader(views: RemoteViews, p: Palette, snap: Snapshot, en: Boolean) {
+        views.setInt(R.id.ccswitch_widget_dot, "setColorFilter", if (snap.online) p.ok else p.warn)
+        views.setTextViewText(R.id.ccswitch_widget_host, snap.deviceName.ifEmpty { "CC Switch" })
+        views.setTextColor(R.id.ccswitch_widget_host, p.text)
 
         val pillLabel = buildString {
             append(snap.rangeLabel.ifEmpty { if (en) "7d" else "7天" })
@@ -210,183 +339,175 @@ internal object WidgetRenderer {
                 append(snap.appLabel)
             }
         }
-        val pillPaint = makeTextPaint(p.accentText, 9.5f * dp, bold = true, tnum = true)
-        val pillLeft = hostX + hostPaint.measureText(hostStr) + 8f * dp
-        val pillW = pillPaint.measureText(pillLabel) + 12f * dp
-        val pillH = 17f * dp
-        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.accentSoft }
-        canvas.drawRoundRect(RectF(pillLeft, headerCy - pillH / 2f, pillLeft + pillW, headerCy + pillH / 2f), pillH / 2f, pillH / 2f, pillBg)
-        canvas.drawText(pillLabel, pillLeft + 6f * dp, baselineCenter(pillPaint, headerCy), pillPaint)
+        bindPill(views, p, pillLabel)
 
-        val timePaint = makeTextPaint(p.muted, 9.5f * dp, bold = false, tnum = true)
         val statusSuffix = if (snap.online) snap.updatedText else (if (en) "Offline" else "离线")
         val timeText = if (snap.updatedText.isNotEmpty() && snap.updatedText != "—") statusSuffix else ""
-        if (timeText.isNotEmpty()) {
-            canvas.drawText(timeText, refreshCx - 16f * dp - timePaint.measureText(timeText), baselineCenter(timePaint, headerCy), timePaint)
-        }
-        drawRefreshGlyph(canvas, p, refreshCx, headerCy, 9.5f * dp, dp)
-
-        // Content split
-        val bodyTop = pad + 28f * dp
-        val dividerX = w * 0.48f
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = p.hair
-            strokeWidth = max(1f, 1f * dp)
-        }
-        canvas.drawLine(dividerX, bodyTop + 2f * dp, dividerX, h - pad - 2f * dp, linePaint)
-
-        // Left 2x2 metrics grid
-        val leftW = dividerX - pad - 10f * dp
-        val colW = leftW / 2f
-        val rowH = (h - pad - bodyTop) / 2f
-
-        drawMetricCell(canvas, p, pad, bodyTop, colW, if (en) "Tokens" else "总 Token", snap.tokensText, p.text, dp, highlight = !costPrimary)
-        drawMetricCell(canvas, p, pad + colW, bodyTop, colW, if (en) "Est. Cost" else "预估费用", snap.costText, p.chartAlt, dp, highlight = costPrimary)
-        drawMetricCell(canvas, p, pad, bodyTop + rowH, colW, if (en) "Requests" else "请求次数", snap.requestsText, p.text, dp, highlight = false)
-        drawMetricCell(canvas, p, pad + colW, bodyTop + rowH, colW, if (en) "Cache Hit" else "缓存命中", snap.cacheHitText, p.chartCache, dp, highlight = false)
-
-        // Right trend chart + top model share bar
-        val rx = dividerX + 12f * dp
-        val rr = w - pad
-        val chartBottom = h - pad - 34f * dp
-        drawBarChart(canvas, p, snap.trends, costPrimary, accentBar, rx, bodyTop + 2f * dp, rr, chartBottom, dp)
-
-        // Start / end ticks
-        if (snap.trends.isNotEmpty()) {
-            val tickPaint = makeTextPaint(p.muted, 8.5f * dp, bold = false, tnum = true)
-            val tickY = chartBottom + 11f * dp
-            val first = snap.trends.first().label
-            val last = snap.trends.last().label
-            canvas.drawText(first, rx, tickY, tickPaint)
-            if (snap.trends.size > 1) {
-                canvas.drawText(last, rr - tickPaint.measureText(last), tickY, tickPaint)
-            }
-        }
-
-        // Top model progress bar
-        if (snap.topModel.isNotEmpty()) {
-            val barY = h - pad - 6f * dp
-            val barH = 5f * dp
-            val pct = "${(snap.topModelShare * 100).roundToInt()}%"
-            val modelLabelPaint = makeTextPaint(p.muted, 8.8f * dp, bold = false, tnum = false)
-            val pctPaint = makeTextPaint(p.text, 8.8f * dp, bold = true, tnum = true)
-            val pctW = pctPaint.measureText(pct)
-            val modelName = ellipsize(snap.topModel, modelLabelPaint, max(20f, rr - rx - pctW - 6f * dp))
-            canvas.drawText(modelName, rx, barY - 4f * dp, modelLabelPaint)
-            canvas.drawText(pct, rr - pctW, barY - 4f * dp, pctPaint)
-
-            val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.track }
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.chartAlt }
-            canvas.drawRoundRect(RectF(rx, barY, rr, barY + barH), barH / 2f, barH / 2f, trackPaint)
-            val fw = ((rr - rx) * snap.topModelShare.toFloat().coerceIn(0f, 1f)).coerceAtLeast(if (snap.topModelShare > 0) barH else 0f)
-            if (fw > 0f) {
-                canvas.drawRoundRect(RectF(rx, barY, rx + fw, barY + barH), barH / 2f, barH / 2f, fillPaint)
-            }
-        }
+        views.setTextViewText(R.id.ccswitch_widget_time, timeText)
+        views.setTextColor(R.id.ccswitch_widget_time, p.muted)
     }
 
-    private fun drawMetricCell(
-        canvas: Canvas,
+    private fun bindFourMetrics(
+        views: RemoteViews,
         p: Palette,
-        x: Float,
-        y: Float,
-        maxW: Float,
-        label: String,
-        value: String,
-        valueColor: Int,
-        dp: Float,
-        highlight: Boolean,
+        snap: Snapshot,
+        en: Boolean,
+        costPrimary: Boolean,
+        includeSubs: Boolean,
     ) {
-        val labelPaint = makeTextPaint(if (highlight) p.accentText else p.muted, 9.5f * dp, bold = highlight, tnum = false)
-        val valPaint = makeTextPaint(valueColor, 17f * dp, bold = true, tnum = true)
-        canvas.drawText(ellipsize(label, labelPaint, maxW - 6f * dp), x, y + 12f * dp, labelPaint)
-        val fitted = ellipsize(value, valPaint, maxW - 6f * dp)
-        if (valPaint.measureText(value) > maxW - 6f * dp) {
-            valPaint.textSize = 14f * dp
+        views.setTextViewText(R.id.ccswitch_widget_m1_label, if (en) "Tokens" else "总 Token")
+        views.setTextColor(R.id.ccswitch_widget_m1_label, if (!costPrimary) p.accentText else p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m1_value, snap.tokensText)
+        views.setTextColor(R.id.ccswitch_widget_m1_value, p.text)
+
+        views.setTextViewText(R.id.ccswitch_widget_m2_label, if (en) "Est. Cost" else "预估费用")
+        views.setTextColor(R.id.ccswitch_widget_m2_label, if (costPrimary) p.accentText else p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m2_value, snap.costText)
+        views.setTextColor(R.id.ccswitch_widget_m2_value, p.chartAlt)
+
+        views.setTextViewText(R.id.ccswitch_widget_m3_label, if (en) "Requests" else "请求次数")
+        views.setTextColor(R.id.ccswitch_widget_m3_label, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m3_value, snap.requestsText)
+        views.setTextColor(R.id.ccswitch_widget_m3_value, p.text)
+
+        views.setTextViewText(R.id.ccswitch_widget_m4_label, if (en) "Cache Hit" else "缓存命中")
+        views.setTextColor(R.id.ccswitch_widget_m4_label, p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_m4_value, snap.cacheHitText)
+        views.setTextColor(R.id.ccswitch_widget_m4_value, p.chartCache)
+
+        if (includeSubs) {
+            views.setTextViewText(R.id.ccswitch_widget_m1_sub, snap.inOutText)
+            views.setTextColor(R.id.ccswitch_widget_m1_sub, p.muted)
+            views.setViewVisibility(R.id.ccswitch_widget_m1_sub, if (snap.inOutText.isEmpty()) View.GONE else View.VISIBLE)
+
+            val okSub = snap.successText.takeIf { it.isNotEmpty() }?.let { "${if (en) "OK" else "成功率"} $it" }.orEmpty()
+            views.setTextViewText(R.id.ccswitch_widget_m2_sub, okSub)
+            views.setTextColor(R.id.ccswitch_widget_m2_sub, p.muted)
+            views.setViewVisibility(R.id.ccswitch_widget_m2_sub, if (okSub.isEmpty()) View.GONE else View.VISIBLE)
         }
-        canvas.drawText(fitted, x, y + 34f * dp, valPaint)
     }
 
-    private fun drawBarChart(
-        canvas: Canvas,
+    private fun bindPill(views: RemoteViews, p: Palette, label: String) {
+        views.setInt(R.id.ccswitch_widget_pill, "setBackgroundResource", p.pillRes)
+        views.setTextColor(R.id.ccswitch_widget_pill, p.accentText)
+        views.setTextViewText(R.id.ccswitch_widget_pill, label)
+    }
+
+    private fun bindDateTicks(views: RemoteViews, p: Palette, trends: List<TrendBar>, includeMid: Boolean) {
+        if (trends.isEmpty()) {
+            views.setViewVisibility(R.id.ccswitch_widget_ticks, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.ccswitch_widget_ticks, View.VISIBLE)
+        views.setTextViewText(R.id.ccswitch_widget_tick_start, trends.first().label)
+        views.setTextColor(R.id.ccswitch_widget_tick_start, p.muted)
+        if (includeMid) {
+            views.setTextViewText(R.id.ccswitch_widget_tick_mid, if (trends.size > 2) trends[trends.size / 2].label else "")
+            views.setTextColor(R.id.ccswitch_widget_tick_mid, p.muted)
+        }
+        views.setTextViewText(R.id.ccswitch_widget_tick_end, if (trends.size > 1) trends.last().label else "")
+        views.setTextColor(R.id.ccswitch_widget_tick_end, p.muted)
+    }
+
+    private fun bindModelBlock(
+        views: RemoteViews,
         p: Palette,
+        snap: Snapshot,
+        barWidthDp: Float,
+        barHeightDp: Float,
+        density: Float,
+        showMeta: Boolean = false,
+    ) {
+        if (snap.topModel.isEmpty()) {
+            views.setViewVisibility(R.id.ccswitch_widget_model_block, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.ccswitch_widget_model_block, View.VISIBLE)
+        views.setTextViewText(R.id.ccswitch_widget_model_name, snap.topModel)
+        views.setTextColor(R.id.ccswitch_widget_model_name, if (showMeta) p.text else p.muted)
+        views.setTextViewText(R.id.ccswitch_widget_model_pct, "${(snap.topModelShare * 100).roundToInt()}%")
+        views.setTextColor(R.id.ccswitch_widget_model_pct, if (showMeta) p.chartAlt else p.text)
+        if (showMeta) {
+            views.setTextViewText(R.id.ccswitch_widget_model_meta, snap.topModelMeta)
+            views.setTextColor(R.id.ccswitch_widget_model_meta, p.muted)
+            views.setViewVisibility(R.id.ccswitch_widget_model_meta, if (snap.topModelMeta.isEmpty()) View.GONE else View.VISIBLE)
+        }
+        views.setImageViewBitmap(
+            R.id.ccswitch_widget_model_bar,
+            renderProgressBitmap(snap.topModelShare, p, barWidthDp, barHeightDp, density),
+        )
+    }
+
+    private fun renderSparklineBitmap(
         trends: List<TrendBar>,
         costMode: Boolean,
-        barColor: Int,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        dp: Float,
-    ) {
-        val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        p: Palette,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ): Bitmap {
+        val w = (widthDp * density).roundToInt().coerceIn(48, 900)
+        val h = (heightDp * density).roundToInt().coerceIn(24, 420)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val baselineY = h - max(1f, 0.75f * density)
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = p.hair
-            strokeWidth = max(1f, 1f * dp)
+            strokeWidth = max(1f, 0.9f * density)
         }
-        canvas.drawLine(left, bottom, right, bottom, baselinePaint)
-        if (trends.isEmpty() || right <= left || bottom <= top) return
+        canvas.drawLine(0f, baselineY, w.toFloat(), baselineY, linePaint)
+        if (trends.isEmpty()) return bmp
 
         val values = trends.map { if (costMode) it.costVal else it.tokens.toDouble() }
         val maxVal = values.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
         val count = values.size
-        val slotW = (right - left) / count.toFloat()
-        val barW = min(20f * dp, max(4f * dp, slotW * 0.62f))
-        val plotH = max(8f * dp, bottom - top - 3f * dp)
+        val slotW = w.toFloat() / count.toFloat()
+        val barW = min(20f * density, max(3.5f * density, slotW * 0.62f))
+        val plotH = max(6f * density, baselineY - 2.5f * density)
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val barColor = if (costMode) p.chartAlt else p.accent
 
         values.forEachIndexed { i, v ->
             val ratio = (v / maxVal).coerceIn(0.0, 1.0).toFloat()
-            val bh = if (v > 0.0) max(3.5f * dp, ratio * plotH) else 2f * dp
-            val bx = left + i * slotW + (slotW - barW) / 2f
-            val by = bottom - bh
+            val bh = if (v > 0.0) max(3f * density, ratio * plotH) else 2f * density
+            val bx = i * slotW + (slotW - barW) / 2f
+            val by = baselineY - bh
             barPaint.color = if (v <= 0.0) p.track else barColor
             val cr = barW / 3f
-            canvas.drawRoundRect(RectF(bx, by, bx + barW, bottom), cr, cr, barPaint)
+            canvas.drawRoundRect(RectF(bx, by, bx + barW, baselineY), cr, cr, barPaint)
         }
+        return bmp
     }
 
-    private fun drawRefreshGlyph(canvas: Canvas, p: Palette, cx: Float, cy: Float, r: Float, dp: Float) {
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.track }
-        canvas.drawCircle(cx, cy, r, bgPaint)
+    private fun renderProgressBitmap(
+        share: Double,
+        p: Palette,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+    ): Bitmap {
+        val w = (widthDp * density).roundToInt().coerceIn(48, 900)
+        val h = (heightDp * density).roundToInt().coerceIn(4, 24)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val radius = h / 2f
 
-        val arcR = r * 0.48f
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = p.muted
-            style = Paint.Style.STROKE
-            strokeWidth = max(1.3f, 1.35f * dp)
-            strokeCap = Paint.Cap.ROUND
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.track }
+        canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, trackPaint)
+
+        val clamped = share.toFloat().coerceIn(0f, 1f)
+        if (clamped > 0f) {
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.chartAlt }
+            val fw = (w * clamped).coerceAtLeast(h.toFloat())
+            canvas.drawRoundRect(RectF(0f, 0f, min(w.toFloat(), fw), h.toFloat()), radius, radius, fillPaint)
         }
-        canvas.drawArc(RectF(cx - arcR, cy - arcR, cx + arcR, cy + arcR), -40f, 275f, false, stroke)
-        // Small arrowhead tip
-        val tipX = cx + arcR * 0.72f
-        val tipY = cy - arcR * 0.65f
-        canvas.drawLine(tipX, tipY, tipX - 2.6f * dp, tipY + 0.4f * dp, stroke)
-        canvas.drawLine(tipX, tipY, tipX - 0.5f * dp, tipY - 2.5f * dp, stroke)
+        return bmp
     }
 
     private fun isDark(context: Context, appearance: String): Boolean = when (appearance) {
         "dark" -> true
         "light" -> false
         else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
-
-    private fun makeTextPaint(color: Int, sizePx: Float, bold: Boolean, tnum: Boolean): TextPaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            textSize = sizePx
-            typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
-            if (tnum) {
-                fontFeatureSettings = "tnum"
-            }
-        }
-
-    private fun baselineCenter(paint: TextPaint, cy: Float): Float {
-        val fm = paint.fontMetrics
-        return cy - (fm.ascent + fm.descent) / 2f
-    }
-
-    private fun ellipsize(text: String, paint: TextPaint, maxW: Float): String {
-        if (maxW <= 0f) return ""
-        return TextUtils.ellipsize(text, paint, maxW, TextUtils.TruncateAt.END).toString()
     }
 }

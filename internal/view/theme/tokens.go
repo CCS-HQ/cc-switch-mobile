@@ -89,6 +89,13 @@ type TokenSet struct {
 	BadText  ui.Color
 	BadSoft  ui.Color
 
+	QuotaOkLight   ui.Color
+	QuotaOkDeep    ui.Color
+	QuotaWarnLight ui.Color
+	QuotaWarnDeep  ui.Color
+	QuotaBadLight  ui.Color
+	QuotaBadDeep   ui.Color
+
 	ChartAlt       ui.Color
 	ChartAltEnd    ui.Color
 	ChartAltText   ui.Color
@@ -144,6 +151,13 @@ var lightTokens = TokenSet{
 	BadText:  ui.Hex("#9E211E"),
 	BadSoft:  ui.Hex("#FDECEB"),
 
+	QuotaOkLight:   ui.Hex("#6EE2A3"),
+	QuotaOkDeep:    ui.Hex("#167D4D"),
+	QuotaWarnLight: ui.Hex("#FAD26A"),
+	QuotaWarnDeep:  ui.Hex("#C46D0E"),
+	QuotaBadLight:  ui.Hex("#F8928C"),
+	QuotaBadDeep:   ui.Hex("#BF2824"),
+
 	ChartAlt:       ui.Hex("#1E7A8A"),
 	ChartAltEnd:    ui.Hex("#2F9CAE"),
 	ChartAltText:   ui.Hex("#146370"),
@@ -198,6 +212,13 @@ var darkTokens = TokenSet{
 	BadEnd:   ui.Hex("#F78B87"),
 	BadText:  ui.Hex("#F9A19D"),
 	BadSoft:  ui.Hex("#341C1D"),
+
+	QuotaOkLight:   ui.Hex("#8CF0B8"),
+	QuotaOkDeep:    ui.Hex("#1F9B5E"),
+	QuotaWarnLight: ui.Hex("#FFE082"),
+	QuotaWarnDeep:  ui.Hex("#D87F16"),
+	QuotaBadLight:  ui.Hex("#FFA6A1"),
+	QuotaBadDeep:   ui.Hex("#D63834"),
 
 	ChartAlt:       ui.Hex("#4CC0D0"),
 	ChartAltEnd:    ui.Hex("#77D5E2"),
@@ -351,6 +372,55 @@ func LinearGrad(from, to ui.Color, angle float32) ui.LinearGradient {
 		Angle: angle,
 		Oklab: true,
 	}
+}
+
+// QuotaMeterStyle returns a left-light to right-deep Oklab gradient and accessible
+// percentage text color that smoothly transitions from green -> yellow -> red
+// based on consumption (usedPct in 0..100).
+func QuotaMeterStyle(k *TokenSet, usedPct float64, warn, exhausted bool) (ui.LinearGradient, ui.Color) {
+	u := usedPct / 100.0
+	if u < 0 {
+		u = 0
+	}
+	if u > 1 {
+		u = 1
+	}
+	if exhausted {
+		u = 1.0
+	} else if warn && u < 0.80 {
+		u = 0.80
+	}
+
+	var left, right, textCol ui.Color
+	switch {
+	case u <= 0.15:
+		left, right, textCol = k.QuotaOkLight, k.QuotaOkDeep, k.OkText
+	case u <= 0.55:
+		t := float32((u - 0.15) / 0.40)
+		left = k.QuotaOkLight.MixOklab(k.QuotaWarnLight, t)
+		right = k.QuotaOkDeep.MixOklab(k.QuotaWarnDeep, t)
+		textCol = k.OkText.MixOklab(k.WarnText, t)
+	case u <= 0.85:
+		t := float32((u - 0.55) / 0.30)
+		left = k.QuotaWarnLight.MixOklab(k.QuotaBadLight, t)
+		right = k.QuotaWarnDeep.MixOklab(k.QuotaBadDeep, t)
+		textCol = k.WarnText.MixOklab(k.BadText, t)
+	default:
+		left, right, textCol = k.QuotaBadLight, k.QuotaBadDeep, k.BadText
+	}
+
+	grad := ui.LinearGradient{
+		From:  left,
+		To:    right,
+		Angle: 90,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: left, At: 0},
+			{Color: left.MixOklab(right, 0.46), At: 0.5},
+			{Color: right, At: 1},
+		},
+	}
+	return grad, textCol
 }
 
 // FmtCompactTokens formats a token count compactly (e.g., 34.5M, 128K, 420).
